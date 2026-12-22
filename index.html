@@ -409,10 +409,11 @@
     revokeAll();
     var d = session.data, items = d[s], h = bar(SECTIONS[s].name, "home");
     if (s === "files") {
-      h += "<div class='actions' style='margin:0 0 16px'><button class='btn pri' data-a='pick'>＋ Add files</button>" +
+      h += "<div class='actions' style='margin:0 0 16px'><button class='btn pri' data-a='camera'>📷 Camera</button><button class='btn pri' data-a='pick'>＋ Add files</button>" +
         "<button class='btn' data-a='paste'>📋 Paste</button><button class='btn' data-a='fromlink'>🔗 From link</button></div>" +
         "<div class='note' style='margin:-6px 0 14px'>Paste: copy a picture in Safari or Messages (press and hold, Copy), then tap Paste. It goes straight in, never to Photos. From link: paste a file's web address; some sites block this.</div>" +
         "<input type='file' id='filePick' multiple class='hidden'>" +
+        "<input type='file' id='camPick' accept='image/*' capture='environment' class='hidden'>" +
         "<div id='prog' class='prog hidden'></div>";
     } else {
       h += "<div class='actions' style='margin:0 0 16px'><button class='btn pri' data-a='new' data-s='" + s + "'>＋ New</button>" +
@@ -433,6 +434,12 @@
     vaultEl.innerHTML = h; vaultEl.scrollTop = 0;
     if (s === "files") {
       document.getElementById("filePick").onchange = function (e) { holdUntil = 0; addFiles(e.target.files); };
+      document.getElementById("camPick").onchange = function (e) {
+        holdUntil = 0;
+        var f = e.target.files && e.target.files[0]; if (!f) return;
+        var stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+        addFiles([new File([f], "photo-" + stamp + ".jpg", { type: f.type || "image/jpeg" })]);
+      };
       items.forEach(function (it) { if (/^image\//.test(it.type)) loadThumb(it); });
     }
   }
@@ -587,6 +594,7 @@
     if (a === "pick") { holdLock(); return document.getElementById("filePick").click(); }
     if (a === "new") return renderEdit(el.dataset.s, null);
     if (a === "paste") return pasteIn();
+    if (a === "camera") { holdLock(); return document.getElementById("camPick").click(); }
     if (a === "fromlink") {
       var link = prompt("Paste the file's web address");
       if (link) downloadIn(link.trim());
