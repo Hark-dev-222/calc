@@ -537,10 +537,10 @@
     FIELDS[s].forEach(function (f) {
       var val = esc(it[f[0]] || "");
       h += "<label>" + f[1] + "</label>";
-      if (f[2] === "area") h += "<textarea class='field' data-f='" + f[0] + "'>" + val + "</textarea>";
-      else if (f[2] === "pass") h += "<div class='inline'><input class='field' type='password' autocomplete='off' data-f='" + f[0] + "' value='" + val + "'>" +
+      if (f[2] === "area") h += "<textarea class='field' autocomplete='off' autocorrect='off' spellcheck='false' data-f='" + f[0] + "'>" + val + "</textarea>";
+      else if (f[2] === "pass") h += "<div class='inline'><input class='field' type='password' autocomplete='off' autocorrect='off' spellcheck='false' data-f='" + f[0] + "' value='" + val + "'>" +
         "<button class='btn small' data-a='reveal'>👁</button><button class='btn small' data-a='gen'>🎲</button><button class='btn small' data-a='copy'>Copy</button></div>";
-      else h += "<input class='field' autocomplete='off' autocapitalize='off' data-f='" + f[0] + "' value='" + val + "'>";
+      else h += "<input class='field' autocomplete='off' autocorrect='off' spellcheck='false' autocapitalize='off' data-f='" + f[0] + "' value='" + val + "'>";
     });
     h += "<div class='actions'><button class='btn pri' data-a='saveitem' data-s='" + s + "' data-id='" + it.id + "' data-new='" + (isNew ? 1 : 0) + "'>Save</button>";
     if (s === "apps" && !isNew) h += "<button class='btn' data-a='launch' data-id='" + it.id + "'>Open app</button>";
@@ -562,7 +562,7 @@
   function renderSettings() {
     var st = session.data.settings;
     var h = bar("Settings", "home") +
-      "<label>Change the code for this vault</label><div class='inline'><input class='field' id='newCode' autocomplete='off' placeholder='New code, e.g. 48*25'></div>" +
+      "<label>Change the code for this vault</label><div class='inline'><input class='field' id='newCode' autocomplete='off' autocorrect='off' spellcheck='false' placeholder='New code, e.g. 48*25'></div>" +
       "<div class='actions' style='margin-top:10px'><button class='btn' data-a='chcode'>Change code</button></div>" +
       "<div class='note'>Use digits and + − * / . Type it on the calculator the same way, then press =. Must differ from your other code.</div>" +
       "<label style='margin-top:26px'>Panic</label>" +
