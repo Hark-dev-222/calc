@@ -409,7 +409,9 @@
     revokeAll();
     var d = session.data, items = d[s], h = bar(SECTIONS[s].name, "home");
     if (s === "files") {
-      h += "<div class='actions' style='margin:0 0 16px'><button class='btn pri' data-a='pick'>＋ Add files</button></div>" +
+      h += "<div class='actions' style='margin:0 0 16px'><button class='btn pri' data-a='pick'>＋ Add files</button>" +
+        "<button class='btn' data-a='paste'>📋 Paste</button><button class='btn' data-a='fromlink'>🔗 From link</button></div>" +
+        "<div class='note' style='margin:-6px 0 14px'>Paste: copy a picture in Safari or Messages (press and hold, Copy), then tap Paste. It goes straight in, never to Photos. From link: paste a file's web address; some sites block this.</div>" +
         "<input type='file' id='filePick' multiple class='hidden'>" +
         "<div id='prog' class='prog hidden'></div>";
     } else {
@@ -461,6 +463,47 @@
         })
         .then(next, function () { toast("Couldn't save " + f.name + " (phone storage full?)"); next(); });
     })();
+  }
+
+  function nameFromURL(u, type) {
+    var n = "";
+    try { n = decodeURIComponent(new URL(u).pathname.split("/").pop() || ""); } catch (e) {}
+    if (!n) n = "download";
+    if (n.indexOf(".") < 0 && type) n += "." + (type.split("/")[1] || "bin").split(";")[0];
+    return n;
+  }
+  function downloadIn(u) {
+    if (!/^https?:\/\//i.test(u)) { toast("Use a full web address starting with https://"); return; }
+    var prog = document.getElementById("prog"); prog.classList.remove("hidden"); prog.textContent = "Downloading…";
+    fetch(u, { credentials: "omit", referrerPolicy: "no-referrer" }).then(function (r) {
+      if (!r.ok) throw new Error("http");
+      return r.blob();
+    }).then(function (b) {
+      addFiles([new File([b], nameFromURL(u, b.type), { type: b.type || "application/octet-stream" })]);
+    }).catch(function () {
+      prog.classList.add("hidden");
+      toast("That site blocks direct downloads. Use Add files instead.");
+    });
+  }
+  function pasteIn() {
+    if (!navigator.clipboard || !navigator.clipboard.read) { toast("Paste isn't supported here"); return; }
+    navigator.clipboard.read().then(function (items) {
+      var jobs = [], textJob = null;
+      items.forEach(function (item) {
+        var t = item.types.filter(function (x) { return !/^text\//.test(x); })[0];
+        if (t) jobs.push(item.getType(t).then(function (b) {
+          var ext = (t.split("/")[1] || "bin").replace("jpeg", "jpg");
+          return new File([b], "pasted-" + new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-") + "." + ext, { type: t });
+        }));
+        else if (item.types.indexOf("text/plain") >= 0) textJob = item.getType("text/plain").then(function (b) { return b.text(); });
+      });
+      if (jobs.length) return Promise.all(jobs).then(addFiles);
+      if (textJob) return textJob.then(function (txt) {
+        txt = (txt || "").trim();
+        if (/^https?:\/\//i.test(txt)) downloadIn(txt); else toast("Nothing to paste. Copy a picture or a file link first.");
+      });
+      toast("Nothing to paste. Copy a picture or a file link first.");
+    }).catch(function () { toast("Paste was blocked. Tap Paste again and allow it."); });
   }
 
   function renderFile(it) {
@@ -543,6 +586,12 @@
     if (a === "settings") return renderSettings();
     if (a === "pick") { holdLock(); return document.getElementById("filePick").click(); }
     if (a === "new") return renderEdit(el.dataset.s, null);
+    if (a === "paste") return pasteIn();
+    if (a === "fromlink") {
+      var link = prompt("Paste the file's web address");
+      if (link) downloadIn(link.trim());
+      return;
+    }
     if (a === "presets") return renderPresets();
     if (a === "addpreset") {
       var p = APP_PRESETS[+el.dataset.i]; d.apps.push({ id: uid(), name: p.name, url: p.url, icon: p.icon });
