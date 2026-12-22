@@ -255,10 +255,9 @@
     }
   }
   document.querySelectorAll(".k").forEach(function (el) {
-    var last = 0;
     var fire = function (e) {
       e.preventDefault();
-      var now = Date.now(); if (now - last < 250) return; last = now;
+      if (!setupStep && !tip.classList.contains("hidden")) tip.classList.add("hidden");
       press(el.dataset.k);
     };
     el.addEventListener("pointerdown", fire);
@@ -296,7 +295,7 @@
     else if (setupStep === 3) tip.innerHTML = "<b>Step 3 of 3.</b> Choose a different <b>decoy code</b> for under pressure. It opens a harmless fake vault. Type it, then <b>=</b>.";
     else if (setupStep === 4) tip.innerHTML = "<b>Done.</b> From now on this looks like a plain calculator. Type your secret code and press = to open your vault. Write your codes down somewhere safe: nobody can recover them.<br><button class='btn pri small' id='tipOk'>Got it</button>";
     var ok = document.getElementById("tipOk");
-    if (ok) ok.onclick = function () { tip.classList.add("hidden"); setupStep = 0; press("AC"); press("AC"); };
+    if (ok) ok.onclick = function () { tip.classList.add("hidden"); press("AC"); press("AC"); };
   }
   function setupRecord(code) {
     if (code.length < 4) { toast("Use at least 4 keys"); return; }
@@ -321,6 +320,7 @@
       ]);
     }).then(function () {
       setupCodes = []; setupStep = 4; press("AC"); press("AC"); setupShow();
+      setupStep = 0;   // setup is over: the very next code + = opens the vault
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
     });
   }
