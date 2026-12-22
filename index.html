@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Calculator">
+<meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Calculator</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+    -webkit-user-select: none; user-select: none; overscroll-behavior: none; }
+  input, textarea { -webkit-user-select: text; user-select: text; }
+  .hidden { display: none !important; }
+
+  /* ---------- Calculator ---------- */
+  #calc { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: flex-end;
+    padding: env(safe-area-inset-top) 16px calc(env(safe-area-inset-bottom) + 18px); }
+  #setupTip { position: absolute; top: calc(env(safe-area-inset-top) + 16px); left: 16px; right: 16px;
+    background: #1c1c1e; border-radius: 16px; padding: 14px 16px; font-size: 16px; line-height: 1.35; color: #ddd; }
+  #setupTip b { color: #ff9f0a; }
+  #setupTip button { margin-top: 10px; }
+  #display { text-align: right; font-weight: 300; font-size: 88px; line-height: 1; padding: 0 10px 14px;
+    white-space: nowrap; overflow: hidden; }
+  #keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .k { aspect-ratio: 1; border-radius: 50%; border: 0; font-size: 36px; color: #fff; background: #333;
+    font-family: inherit; display: flex; align-items: center; justify-content: center; touch-action: manipulation; }
+  .k:active { filter: brightness(1.45); }
+  .k.fn { background: #a5a5a5; color: #000; font-size: 30px; }
+  .k.op { background: #ff9f0a; font-size: 40px; }
+  .k.op.on { background: #fff; color: #ff9f0a; }
+  .k.zero { grid-column: span 2; aspect-ratio: auto; border-radius: 999px; justify-content: flex-start; padding-left: 32px; }
+
+  /* ---------- Vault ---------- */
+  #vault { position: fixed; inset: 0; background: #0b0b0d; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: calc(env(safe-area-inset-top) + 8px) 16px calc(env(safe-area-inset-bottom) + 30px); }
+  .bar { display: flex; align-items: center; gap: 10px; margin: 6px 0 18px; }
+  .bar h1 { flex: 1; font-size: 28px; margin: 0; }
+  .btn { border: 0; border-radius: 14px; background: #2c2c2e; color: #fff; font-size: 17px; font-weight: 600;
+    padding: 14px 18px; min-height: 50px; font-family: inherit; touch-action: manipulation; }
+  .btn.pri { background: #0a84ff; }
+  .btn.warn { background: #ff453a; }
+  .btn.small { min-height: 40px; padding: 8px 14px; font-size: 15px; }
+  .btn:active { filter: brightness(1.3); }
+  .tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  .tile { background: #1c1c1e; border-radius: 20px; padding: 22px 16px; min-height: 120px; border: 0; color: #fff;
+    font-family: inherit; text-align: left; display: flex; flex-direction: column; justify-content: space-between; }
+  .tile .ic { font-size: 38px; }
+  .tile .nm { font-size: 18px; font-weight: 600; }
+  .tile .ct { font-size: 14px; color: #8e8e93; }
+  .tile:active { background: #2c2c2e; }
+  .list { display: flex; flex-direction: column; gap: 10px; }
+  .row { background: #1c1c1e; border-radius: 14px; padding: 14px 16px; display: flex; align-items: center; gap: 12px; }
+  .row .t { flex: 1; min-width: 0; }
+  .row .t b { display: block; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .t span { display: block; color: #8e8e93; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .thumb { width: 48px; height: 48px; border-radius: 8px; object-fit: cover; background: #2c2c2e;
+    display: flex; align-items: center; justify-content: center; font-size: 24px; flex: none; }
+  .empty { color: #8e8e93; text-align: center; padding: 40px 10px; font-size: 16px; }
+  label { display: block; color: #8e8e93; font-size: 14px; margin: 14px 0 6px; }
+  .field { width: 100%; background: #1c1c1e; color: #fff; border: 1px solid #333; border-radius: 12px; padding: 14px;
+    font-size: 17px; font-family: inherit; }
+  textarea.field { min-height: 140px; resize: vertical; }
+  .inline { display: flex; gap: 8px; }
+  .inline .field { flex: 1; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+  .viewer img, .viewer video, .viewer iframe { width: 100%; border-radius: 12px; background: #1c1c1e; }
+  .viewer iframe { height: 70vh; border: 0; background: #fff; }
+  .note { color: #8e8e93; font-size: 14px; line-height: 1.4; margin-top: 10px; }
+  .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 30px); transform: translateX(-50%);
+    background: #2c2c2e; color: #fff; padding: 12px 18px; border-radius: 12px; font-size: 15px; z-index: 50; }
+  .prog { color: #8e8e93; font-size: 15px; margin: 8px 0; }
+</style>
+</head>
+<body>
+
+<!-- ======================= CALCULATOR (the disguise) ======================= -->
+<div id="calc">
+  <div id="setupTip" class="hidden"></div>
+  <div id="display">0</div>
+  <div id="keys">
+    <button class="k fn" data-k="AC" id="acKey">AC</button>
+    <button class="k fn" data-k="±">+/−</button>
+    <button class="k fn" data-k="%">%</button>
+    <button class="k op" data-k="÷">÷</button>
+    <button class="k" data-k="7">7</button>
+    <button class="k" data-k="8">8</button>
+    <button class="k" data-k="9">9</button>
+    <button class="k op" data-k="×">×</button>
+    <button class="k" data-k="4">4</button>
+    <button class="k" data-k="5">5</button>
+    <button class="k" data-k="6">6</button>
+    <button class="k op" data-k="−">−</button>
+    <button class="k" data-k="1">1</button>
+    <button class="k" data-k="2">2</button>
+    <button class="k" data-k="3">3</button>
+    <button class="k op" data-k="+">+</button>
+    <button class="k zero" data-k="0">0</button>
+    <button class="k" data-k=".">.</button>
+    <button class="k op" data-k="=">=</button>
+  </div>
+</div>
+
+<!-- ======================= VAULT ======================= -->
+<div id="vault" class="hidden"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ================= Storage (IndexedDB, on this phone only) ================= */
+  var DB_NAME = "calc-db", db = null;
+  function openDB() {
+    return new Promise(function (res, rej) {
+      var r = indexedDB.open(DB_NAME, 1);
+      r.onupgradeneeded = function () {
+        var d = r.result;
+        if (!d.objectStoreNames.contains("kv")) d.createObjectStore("kv");
+        if (!d.objectStoreNames.contains("files")) d.createObjectStore("files");
+      };
+      r.onsuccess = function () { db = r.result; res(db); };
+      r.onerror = function () { rej(r.error); };
+    });
+  }
+  function idb(store, mode, fn) {
+    return new Promise(function (res, rej) {
+      var tx = db.transaction(store, mode), s = tx.objectStore(store), out;
+      var req = fn(s);
+      if (req) req.onsuccess = function () { out = req.result; };
+      tx.oncomplete = function () { res(out); };
+      tx.onerror = function () { rej(tx.error); };
+      tx.onabort = function () { rej(tx.error); };
+    });
+  }
+  var kvGet = function (k) { return idb("kv", "readonly", function (s) { return s.get(k); }); };
+  var kvSet = function (k, v) { return idb("kv", "readwrite", function (s) { return s.put(v, k); }); };
+  var fileGet = function (k) { return idb("files", "readonly", function (s) { return s.get(k); }); };
+  var fileSet = function (k, v) { return idb("files", "readwrite", function (s) { return s.put(v, k); }); };
+  var fileDel = function (k) { return idb("files", "readwrite", function (s) { return s.delete(k); }); };
+
+  /* ================= Crypto (AES-256-GCM, key from your code) ================= */
+  var enc = new TextEncoder(), dec = new TextDecoder();
+  function rand(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return a; }
+  function deriveKey(code, salt) {
+    return crypto.subtle.importKey("raw", enc.encode("calc|" + code), "PBKDF2", false, ["deriveKey"])
+      .then(function (base) {
+        return crypto.subtle.deriveKey({ name: "PBKDF2", salt: salt, iterations: 250000, hash: "SHA-256" },
+          base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+      });
+  }
+  function encryptBytes(key, bytes) {
+    var iv = rand(12);
+    return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, key, bytes)
+      .then(function (ct) { return { iv: iv, ct: new Uint8Array(ct) }; });
+  }
+  function decryptBytes(key, box) {
+    return crypto.subtle.decrypt({ name: "AES-GCM", iv: box.iv }, key, box.ct)
+      .then(function (pt) { return new Uint8Array(pt); });
+  }
+  function encryptJSON(key, obj) { return encryptBytes(key, enc.encode(JSON.stringify(obj))); }
+  function decryptJSON(key, box) { return decryptBytes(key, box).then(function (b) { return JSON.parse(dec.decode(b)); }); }
+
+  /* ================= State ================= */
+  var SLOTS = ["vA", "vB"];         // two vaults; which one is real is never written down
+  var salt = null;                  // random, per phone
+  var session = null;               // { key, slot, data } while a vault is open
+  var setupStep = 0, setupCodes = [];
+
+  function blankVault(decoy) {
+    var d = { notes: [], passwords: [], cards: [], apps: [], files: [], settings: { flip: false } };
+    if (decoy) {
+      d.notes = [
+        { id: uid(), title: "Groceries", body: "Eggs\nRice\nBananas\nCoffee\nPaper towels" },
+        { id: uid(), title: "Guest wifi", body: "Network: HomeGuest\nPassword: sunshine2024" }
+      ];
+      d.passwords = [{ id: uid(), site: "Pizza place rewards", user: "me@example.com", pass: "pepperoni22", notes: "" }];
+    }
+    return d;
+  }
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+
+  /* ================= Calculator ================= */
+  var displayEl = document.getElementById("display"), acKey = document.getElementById("acKey");
+  var cur = "0", acc = null, op = null, fresh = false, lastOp = null, lastArg = null, seq = "";
+
+  function fmt(n) {
+    if (!isFinite(n)) return "Error";
+    var a = Math.abs(n);
+    if (a !== 0 && (a >= 1e9 || a < 1e-8)) return n.toExponential(5).replace("e+", "e");
+    var s = String(parseFloat(n.toPrecision(10)));
+    var parts = s.split(".");
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return parts.join(".");
+  }
+  function show(str) {
+    var t = /[a-zA-Z]/.test(str) && str !== "Error" ? str : (str === "Error" ? str : str);
+    if (str.indexOf("e") < 0 && str !== "Error") {
+      var neg = str[0] === "-", body = neg ? str.slice(1) : str, p = body.split(".");
+      p[0] = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      t = (neg ? "-" : "") + p.join(".");
+    }
+    displayEl.textContent = t;
+    var len = t.length;
+    displayEl.style.fontSize = (len <= 6 ? 88 : len <= 8 ? 72 : len <= 10 ? 58 : 46) + "px";
+    acKey.textContent = (cur !== "0" && !fresh) ? "C" : "AC";
+  }
+  function calc(a, b, o) {
+    if (o === "+") return a + b; if (o === "−") return a - b;
+    if (o === "×") return a * b; if (o === "÷") return b === 0 ? NaN : a / b;
+    return b;
+  }
+  function setOpHighlight(o) {
+    document.querySelectorAll(".k.op").forEach(function (el) { el.classList.toggle("on", el.dataset.k === o && o !== "="); });
+  }
+  function press(k) {
+    if (/^[0-9]$/.test(k)) {
+      if (fresh || cur === "0") { cur = k; fresh = false; } else if (cur.replace(/[-.]/g, "").length < 9) cur += k;
+      seq += k; setOpHighlight(null); show(cur); return;
+    }
+    if (k === ".") {
+      if (fresh) { cur = "0."; fresh = false; } else if (cur.indexOf(".") < 0) cur += ".";
+      seq += "."; show(cur); return;
+    }
+    if (k === "AC") {
+      if (acKey.textContent === "C") { cur = "0"; show(cur); }
+      else { cur = "0"; acc = null; op = null; lastOp = null; setOpHighlight(null); show(cur); }
+      seq = ""; return;
+    }
+    if (k === "±") { cur = cur[0] === "-" ? cur.slice(1) : (cur === "0" ? cur : "-" + cur); seq += "±"; show(cur); return; }
+    if (k === "%") { cur = String(parseFloat(cur) / 100); seq += "%"; show(cur); return; }
+    if (k === "+" || k === "−" || k === "×" || k === "÷") {
+      var v = parseFloat(cur);
+      if (op && !fresh) { acc = calc(acc, v, op); cur = String(acc); show(fmt(acc)); }
+      else if (acc === null || !op) acc = v;
+      op = k; fresh = true; seq += k; setOpHighlight(k); return;
+    }
+    if (k === "=") {
+      var b = parseFloat(cur), r;
+      if (op) { r = calc(acc, b, op); lastOp = op; lastArg = b; }
+      else if (lastOp) { r = calc(b, lastArg, lastOp); }
+      else r = b;
+      var code = seq; seq = "";
+      acc = null; op = null; fresh = true; setOpHighlight(null);
+      cur = isFinite(r) ? String(parseFloat(r.toPrecision(12))) : "0";
+      displayEl.textContent = fmt(r); var t = displayEl.textContent;
+      displayEl.style.fontSize = (t.length <= 6 ? 88 : t.length <= 8 ? 72 : t.length <= 10 ? 58 : 46) + "px";
+      acKey.textContent = "AC";
+      onEquals(code);
+    }
+  }
+  document.querySelectorAll(".k").forEach(function (el) {
+    var last = 0;
+    var fire = function (e) {
+      e.preventDefault();
+      var now = Date.now(); if (now - last < 250) return; last = now;
+      press(el.dataset.k);
+    };
+    el.addEventListener("pointerdown", fire);
+    el.addEventListener("click", function (e) { e.preventDefault(); });
+  });
+
+  /* ================= Secret door ================= */
+  function onEquals(code) {
+    if (setupStep) { setupRecord(code); return; }
+    if (code.length < 4 || !salt) return;
+    tryUnlock(code);
+  }
+  function tryUnlock(code) {
+    deriveKey(code, salt).then(function (key) {
+      var i = 0;
+      (function next() {
+        if (i >= SLOTS.length) return;
+        var slot = SLOTS[i++];
+        kvGet(slot).then(function (box) {
+          if (!box) return next();
+          decryptJSON(key, box).then(function (data) {
+            setTimeout(function () { openVault(key, slot, data); }, 450);
+          }, next);
+        });
+      })();
+    });
+  }
+
+  /* ================= First-run setup ================= */
+  var tip = document.getElementById("setupTip");
+  function setupShow() {
+    tip.classList.remove("hidden");
+    if (setupStep === 1) tip.innerHTML = "<b>Setup, step 1 of 3.</b> Choose your <b>secret code</b>. Type it on the keypad, then press <b>=</b>. Use at least 4 keys. It can look like math, like 48×25.";
+    else if (setupStep === 2) tip.innerHTML = "<b>Step 2 of 3.</b> Type the same secret code again, then <b>=</b>.";
+    else if (setupStep === 3) tip.innerHTML = "<b>Step 3 of 3.</b> Choose a different <b>decoy code</b> for under pressure. It opens a harmless fake vault. Type it, then <b>=</b>.";
+    else if (setupStep === 4) tip.innerHTML = "<b>Done.</b> From now on this looks like a plain calculator. Type your secret code and press = to open your vault. Write your codes down somewhere safe: nobody can recover them.<br><button class='btn pri small' id='tipOk'>Got it</button>";
+    var ok = document.getElementById("tipOk");
+    if (ok) ok.onclick = function () { tip.classList.add("hidden"); setupStep = 0; press("AC"); press("AC"); };
+  }
+  function setupRecord(code) {
+    if (code.length < 4) { toast("Use at least 4 keys"); return; }
+    if (setupStep === 1) { setupCodes[0] = code; setupStep = 2; }
+    else if (setupStep === 2) {
+      if (code !== setupCodes[0]) { toast("Didn't match. Start again."); setupStep = 1; }
+      else setupStep = 3;
+    } else if (setupStep === 3) {
+      if (code === setupCodes[0]) { toast("Decoy must be different"); return; }
+      setupCodes[1] = code; finishSetup(); return;
+    }
+    press("AC"); press("AC"); setupShow();
+  }
+  function finishSetup() {
+    salt = rand(16);
+    var realSlot = Math.random() < 0.5 ? 0 : 1;
+    Promise.all([deriveKey(setupCodes[0], salt), deriveKey(setupCodes[1], salt)]).then(function (keys) {
+      return Promise.all([
+        encryptJSON(keys[0], blankVault(false)).then(function (b) { return kvSet(SLOTS[realSlot], b); }),
+        encryptJSON(keys[1], blankVault(true)).then(function (b) { return kvSet(SLOTS[1 - realSlot], b); }),
+        kvSet("salt", salt)
+      ]);
+    }).then(function () {
+      setupCodes = []; setupStep = 4; press("AC"); press("AC"); setupShow();
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+    });
+  }
+
+  /* ================= Vault UI ================= */
+  var vaultEl = document.getElementById("vault");
+  var SECTIONS = {
+    files:     { name: "Files", ic: "🗂️" },
+    notes:     { name: "Notes", ic: "📝" },
+    passwords: { name: "Passwords", ic: "🔑" },
+    cards:     { name: "Cards & Accounts", ic: "💳" },
+    apps:      { name: "App Shortcuts", ic: "🚀" }
+  };
+  var FIELDS = {
+    notes: [["title", "Title"], ["body", "Note", "area"]],
+    passwords: [["site", "Site or app"], ["user", "Username or email"], ["pass", "Password", "pass"], ["notes", "Notes", "area"]],
+    cards: [["name", "Name (bank, card, wallet)"], ["number", "Number"], ["details", "Details (expiry, PIN hints, routing, seed-phrase notes)", "area"]],
+    apps: [["name", "Name"], ["url", "Link that opens the app (e.g. coinbase://)"], ["icon", "Emoji icon"]]
+  };
+  var APP_PRESETS = [
+    { name: "Coinbase", url: "coinbase://", icon: "🪙" },
+    { name: "Coinbase Wallet", url: "cbwallet://", icon: "👛" },
+    { name: "Robinhood", url: "robinhood://", icon: "📈" },
+    { name: "PayPal", url: "paypal://", icon: "🅿️" },
+    { name: "Venmo", url: "venmo://", icon: "💸" },
+    { name: "Cash App", url: "cashme://", icon: "💵" }
+  ];
+
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function save() { return encryptJSON(session.key, session.data).then(function (b) { return kvSet(session.slot, b); }); }
+  function toast(msg) {
+    var t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t);
+    setTimeout(function () { t.remove(); }, 1800);
+  }
+  var objectURLs = [];
+  function revokeAll() { objectURLs.forEach(function (u) { URL.revokeObjectURL(u); }); objectURLs = []; }
+
+  function openVault(key, slot, data) {
+    data.files = data.files || []; data.apps = data.apps || []; data.settings = data.settings || { flip: false };
+    session = { key: key, slot: slot, data: data };
+    document.getElementById("calc").classList.add("hidden");
+    vaultEl.classList.remove("hidden");
+    press("AC"); press("AC");
+    renderHome(); bumpIdle(); setupFlip();
+  }
+  function lock() {
+    revokeAll();
+    session = null;
+    vaultEl.innerHTML = ""; vaultEl.classList.add("hidden");
+    document.getElementById("calc").classList.remove("hidden");
+    press("AC"); press("AC");
+  }
+
+  function bar(title, back) {
+    return "<div class='bar'>" + (back ? "<button class='btn small' data-a='back' data-to='" + back + "'>‹ Back</button>" : "") +
+      "<h1>" + esc(title) + "</h1><button class='btn small' data-a='lock'>🔒 Lock</button></div>";
+  }
+
+  function renderHome() {
+    revokeAll();
+    var d = session.data, h = bar("Vault") + "<div class='tiles'>";
+    Object.keys(SECTIONS).forEach(function (k) {
+      h += "<button class='tile' data-a='sec' data-s='" + k + "'><span class='ic'>" + SECTIONS[k].ic + "</span><span><div class='nm'>" +
+        SECTIONS[k].name + "</div><div class='ct'>" + d[k].length + " item" + (d[k].length === 1 ? "" : "s") + "</div></span></button>";
+    });
+    h += "<button class='tile' data-a='settings'><span class='ic'>⚙️</span><span><div class='nm'>Settings</div><div class='ct'>Codes, lock, wipe</div></span></button>";
+    h += "</div>";
+    var apps = d.apps;
+    if (apps.length) {
+      h += "<label style='margin-top:24px'>Quick launch</label><div class='tiles'>";
+      apps.forEach(function (a) {
+        h += "<button class='tile' data-a='launch' data-id='" + a.id + "'><span class='ic'>" + esc(a.icon || "🚀") + "</span><span class='nm'>" + esc(a.name) + "</span></button>";
+      });
+      h += "</div>";
+    }
+    vaultEl.innerHTML = h; vaultEl.scrollTop = 0;
+  }
+
+  function fileIcon(type) {
+    if (/^image\//.test(type)) return "🖼️"; if (/^video\//.test(type)) return "🎬";
+    if (/pdf/.test(type)) return "📄"; if (/^audio\//.test(type)) return "🎵"; return "📎";
+  }
+  function sizeStr(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+
+  function renderSection(s) {
+    revokeAll();
+    var d = session.data, items = d[s], h = bar(SECTIONS[s].name, "home");
+    if (s === "files") {
+      h += "<div class='actions' style='margin:0 0 16px'><button class='btn pri' data-a='pick'>＋ Add files</button></div>" +
+        "<input type='file' id='filePick' multiple class='hidden'>" +
+        "<div id='prog' class='prog hidden'></div>";
+    } else {
+      h += "<div class='actions' style='margin:0 0 16px'><button class='btn pri' data-a='new' data-s='" + s + "'>＋ New</button>" +
+        (s === "apps" ? "<button class='btn' data-a='presets'>Common apps</button>" : "") + "</div>";
+    }
+    h += "<div class='list'>";
+    if (!items.length) h += "<div class='empty'>Nothing here yet.</div>";
+    items.forEach(function (it) {
+      var title, sub, thumb;
+      if (s === "files") { title = it.name; sub = sizeStr(it.size) + " · " + new Date(it.added).toLocaleDateString(); thumb = "<div class='thumb' data-th='" + it.id + "'>" + fileIcon(it.type) + "</div>"; }
+      else if (s === "notes") { title = it.title || "Untitled"; sub = (it.body || "").split("\n")[0]; thumb = ""; }
+      else if (s === "passwords") { title = it.site || "Untitled"; sub = it.user; thumb = ""; }
+      else if (s === "cards") { title = it.name || "Untitled"; sub = it.number ? "•••• " + String(it.number).slice(-4) : ""; thumb = ""; }
+      else { title = it.name; sub = it.url; thumb = "<div class='thumb'>" + esc(it.icon || "🚀") + "</div>"; }
+      h += "<div class='row' data-a='open' data-s='" + s + "' data-id='" + it.id + "'>" + thumb + "<div class='t'><b>" + esc(title) + "</b><span>" + esc(sub) + "</span></div><span style='color:#555'>›</span></div>";
+    });
+    h += "</div>";
+    vaultEl.innerHTML = h; vaultEl.scrollTop = 0;
+    if (s === "files") {
+      document.getElementById("filePick").onchange = function (e) { holdUntil = 0; addFiles(e.target.files); };
+      items.forEach(function (it) { if (/^image\//.test(it.type)) loadThumb(it); });
+    }
+  }
+  function loadThumb(it) {
+    fileGet(it.id).then(function (box) {
+      if (!box || !session) return;
+      return decryptBytes(session.key, box).then(function (bytes) {
+        var el = vaultEl.querySelector("[data-th='" + it.id + "']"); if (!el) return;
+        var u = URL.createObjectURL(new Blob([bytes], { type: it.type })); objectURLs.push(u);
+        el.innerHTML = "<img src='" + u + "' style='width:48px;height:48px;border-radius:8px;object-fit:cover'>";
+      });
+    }).catch(function () {});
+  }
+
+  function addFiles(list) {
+    var files = Array.prototype.slice.call(list || []); if (!files.length) return;
+    var prog = document.getElementById("prog"); prog.classList.remove("hidden");
+    var i = 0;
+    (function next() {
+      if (i >= files.length) { save().then(function () { toast("Saved " + files.length + " file" + (files.length > 1 ? "s" : "")); renderSection("files"); }); return; }
+      var f = files[i++]; prog.textContent = "Encrypting " + i + " of " + files.length + ": " + f.name;
+      f.arrayBuffer().then(function (buf) { return encryptBytes(session.key, buf); })
+        .then(function (box) {
+          var id = uid();
+          return fileSet(id, box).then(function () {
+            session.data.files.unshift({ id: id, name: f.name || "file", type: f.type || "application/octet-stream", size: f.size, added: Date.now() });
+          });
+        })
+        .then(next, function () { toast("Couldn't save " + f.name + " (phone storage full?)"); next(); });
+    })();
+  }
+
+  function renderFile(it) {
+    revokeAll();
+    var h = bar(it.name, "files") + "<div class='viewer' id='viewer'><div class='prog'>Decrypting…</div></div>" +
+      "<div class='actions'><button class='btn' data-a='share' data-id='" + it.id + "'>Share or save out</button>" +
+      "<button class='btn warn' data-a='delfile' data-id='" + it.id + "'>Delete</button></div>" +
+      "<div class='note'>" + esc(it.type) + " · " + sizeStr(it.size) + "</div>";
+    vaultEl.innerHTML = h; vaultEl.scrollTop = 0;
+    fileGet(it.id).then(function (box) { return decryptBytes(session.key, box); }).then(function (bytes) {
+      var blob = new Blob([bytes], { type: it.type }), u = URL.createObjectURL(blob); objectURLs.push(u);
+      var v = document.getElementById("viewer"); if (!v) return;
+      if (/^image\//.test(it.type)) v.innerHTML = "<img src='" + u + "'>";
+      else if (/^video\//.test(it.type)) v.innerHTML = "<video src='" + u + "' controls playsinline></video>";
+      else if (/^audio\//.test(it.type)) v.innerHTML = "<audio src='" + u + "' controls style='width:100%'></audio>";
+      else if (/pdf/.test(it.type)) v.innerHTML = "<iframe src='" + u + "'></iframe><div class='note'>If the PDF shows only one page, use Share to open it full screen.</div>";
+      else v.innerHTML = "<div class='empty'>Preview not available. Use Share to open it.</div>";
+    }).catch(function () { var v = document.getElementById("viewer"); if (v) v.innerHTML = "<div class='empty'>Couldn't open this file.</div>"; });
+  }
+  function shareFile(it) {
+    fileGet(it.id).then(function (box) { return decryptBytes(session.key, box); }).then(function (bytes) {
+      var file = new File([bytes], it.name, { type: it.type });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file] }).catch(function () {});
+      else { var u = URL.createObjectURL(file); objectURLs.push(u); var a = document.createElement("a"); a.href = u; a.download = it.name; a.click(); }
+    });
+  }
+
+  function renderEdit(s, it) {
+    var isNew = !it; it = it || { id: uid() };
+    var h = bar(isNew ? "New" : (SECTIONS[s].name), s);
+    FIELDS[s].forEach(function (f) {
+      var val = esc(it[f[0]] || "");
+      h += "<label>" + f[1] + "</label>";
+      if (f[2] === "area") h += "<textarea class='field' data-f='" + f[0] + "'>" + val + "</textarea>";
+      else if (f[2] === "pass") h += "<div class='inline'><input class='field' type='password' autocomplete='off' data-f='" + f[0] + "' value='" + val + "'>" +
+        "<button class='btn small' data-a='reveal'>👁</button><button class='btn small' data-a='gen'>🎲</button><button class='btn small' data-a='copy'>Copy</button></div>";
+      else h += "<input class='field' autocomplete='off' autocapitalize='off' data-f='" + f[0] + "' value='" + val + "'>";
+    });
+    h += "<div class='actions'><button class='btn pri' data-a='saveitem' data-s='" + s + "' data-id='" + it.id + "' data-new='" + (isNew ? 1 : 0) + "'>Save</button>";
+    if (s === "apps" && !isNew) h += "<button class='btn' data-a='launch' data-id='" + it.id + "'>Open app</button>";
+    if (!isNew) h += "<button class='btn warn' data-a='delitem' data-s='" + s + "' data-id='" + it.id + "'>Delete</button>";
+    h += "</div>";
+    if (s === "apps") h += "<div class='note'>Tip: remove the real app from your Home Screen (press and hold it, Remove App, Remove from Home Screen) and turn off its Search options in Settings → Apps. Then open it from here.</div>";
+    vaultEl.innerHTML = h; vaultEl.scrollTop = 0;
+  }
+
+  function renderPresets() {
+    var h = bar("Common apps", "apps") + "<div class='list'>";
+    APP_PRESETS.forEach(function (p, i) {
+      h += "<div class='row' data-a='addpreset' data-i='" + i + "'><div class='thumb'>" + p.icon + "</div><div class='t'><b>" + p.name + "</b><span>" + p.url + "</span></div><span style='color:#0a84ff'>Add</span></div>";
+    });
+    h += "</div><div class='note'>A shortcut only works if that app is installed on this phone.</div>";
+    vaultEl.innerHTML = h;
+  }
+
+  function renderSettings() {
+    var st = session.data.settings;
+    var h = bar("Settings", "home") +
+      "<label>Change the code for this vault</label><div class='inline'><input class='field' id='newCode' autocomplete='off' placeholder='New code, e.g. 48*25'></div>" +
+      "<div class='actions' style='margin-top:10px'><button class='btn' data-a='chcode'>Change code</button></div>" +
+      "<div class='note'>Use digits and + − * / . Type it on the calculator the same way, then press =. Must differ from your other code.</div>" +
+      "<label style='margin-top:26px'>Panic</label>" +
+      "<div class='actions' style='margin-top:0'><button class='btn' data-a='flip'>" + (st.flip ? "✅ Flip face-down to lock: on" : "Flip face-down to lock: off") + "</button></div>" +
+      "<div class='note'>The vault also locks the moment you leave the app, and after 2 minutes untouched.</div>" +
+      "<label style='margin-top:26px'>Danger zone</label>" +
+      "<div class='actions' style='margin-top:0'><button class='btn warn' data-a='wipe'>Erase everything</button></div>" +
+      "<div class='note'>Erases both vaults and all files on this phone and starts setup again. There is no undo and no copy anywhere else.</div>";
+    vaultEl.innerHTML = h; vaultEl.scrollTop = 0;
+  }
+
+  function normCode(s) { return s.replace(/\s/g, "").replace(/[*xX]/g, "×").replace(/\//g, "÷").replace(/-/g, "−"); }
+
+  vaultEl.addEventListener("click", function (e) {
+    var el = e.target.closest("[data-a]"); if (!el || !session) return;
+    bumpIdle();
+    var a = el.dataset.a, d = session.data;
+    if (a === "lock") return lock();
+    if (a === "back") { var to = el.dataset.to; return to === "home" ? renderHome() : renderSection(to); }
+    if (a === "sec") return renderSection(el.dataset.s);
+    if (a === "settings") return renderSettings();
+    if (a === "pick") { holdLock(); return document.getElementById("filePick").click(); }
+    if (a === "new") return renderEdit(el.dataset.s, null);
+    if (a === "presets") return renderPresets();
+    if (a === "addpreset") {
+      var p = APP_PRESETS[+el.dataset.i]; d.apps.push({ id: uid(), name: p.name, url: p.url, icon: p.icon });
+      return save().then(function () { toast("Added " + p.name); renderSection("apps"); });
+    }
+    if (a === "open") {
+      var s = el.dataset.s, it = d[s].filter(function (x) { return x.id === el.dataset.id; })[0];
+      return s === "files" ? renderFile(it) : renderEdit(s, it);
+    }
+    if (a === "launch") {
+      var ap = d.apps.filter(function (x) { return x.id === el.dataset.id; })[0];
+      if (ap && ap.url) { var url = ap.url; lock(); window.location.href = url; }
+      return;
+    }
+    if (a === "reveal") { var pi = el.parentNode.querySelector("input"); pi.type = pi.type === "password" ? "text" : "password"; return; }
+    if (a === "gen") {
+      var cs = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*?", out = "", r = rand(20);
+      for (var i = 0; i < 20; i++) out += cs[r[i] % cs.length];
+      var gi = el.parentNode.querySelector("input"); gi.value = out; gi.type = "text"; return;
+    }
+    if (a === "copy") {
+      var ci = el.parentNode.querySelector("input");
+      if (navigator.clipboard) navigator.clipboard.writeText(ci.value).then(function () { toast("Copied"); });
+      return;
+    }
+    if (a === "saveitem") {
+      var sec = el.dataset.s, obj = { id: el.dataset.id };
+      vaultEl.querySelectorAll("[data-f]").forEach(function (f) { obj[f.dataset.f] = f.value; });
+      if (el.dataset["new"] === "1") d[sec].unshift(obj);
+      else d[sec] = d[sec].map(function (x) { return x.id === obj.id ? obj : x; });
+      return save().then(function () { toast("Saved"); renderSection(sec); });
+    }
+    if (a === "delitem") {
+      if (!confirm("Delete this?")) return;
+      d[el.dataset.s] = d[el.dataset.s].filter(function (x) { return x.id !== el.dataset.id; });
+      return save().then(function () { renderSection(el.dataset.s); });
+    }
+    if (a === "share") { holdLock(); var sf = d.files.filter(function (x) { return x.id === el.dataset.id; })[0]; return shareFile(sf); }
+    if (a === "delfile") {
+      if (!confirm("Delete this file?")) return;
+      var fid = el.dataset.id;
+      d.files = d.files.filter(function (x) { return x.id !== fid; });
+      return fileDel(fid).then(save).then(function () { renderSection("files"); });
+    }
+    if (a === "flip") {
+      var turnOn = !d.settings.flip;
+      var go = function () { d.settings.flip = turnOn; save().then(function () { setupFlip(); renderSettings(); }); };
+      if (turnOn && window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === "function") {
+        DeviceOrientationEvent.requestPermission().then(function (r) { if (r === "granted") go(); else toast("Motion access was declined"); }, function () { toast("Motion access unavailable"); });
+      } else go();
+      return;
+    }
+    if (a === "chcode") {
+      var nc = normCode(document.getElementById("newCode").value);
+      if (nc.length < 4) return toast("Use at least 4 keys");
+      if (!/^[0-9.+−×÷]+$/.test(nc)) return toast("Digits and + − * / . only");
+      var other = SLOTS.filter(function (x) { return x !== session.slot; })[0];
+      // Make sure the new code doesn't also open the other vault.
+      return deriveKey(nc, salt).then(function (k) {
+        return kvGet(other).then(function (box) {
+          return decryptJSON(k, box).then(function () { toast("That's your other vault's code"); }, function () {
+            var oldKey = session.key, files = d.files.slice();
+            el.textContent = "Re-encrypting…";
+            var chain = Promise.resolve();
+            files.forEach(function (f) {
+              chain = chain.then(function () {
+                return fileGet(f.id).then(function (b) { return decryptBytes(oldKey, b); })
+                  .then(function (bytes) { return encryptBytes(k, bytes); })
+                  .then(function (nb) { return fileSet(f.id, nb); });
+              });
+            });
+            return chain.then(function () { session.key = k; return save(); }).then(function () { toast("Code changed"); renderSettings(); });
+          });
+        });
+      });
+    }
+    if (a === "wipe") {
+      if (!confirm("Erase both vaults and every file? This can't be undone.")) return;
+      if (!confirm("Really erase everything?")) return;
+      session = null;
+      return Promise.all([idb("kv", "readwrite", function (s) { return s.clear(); }), idb("files", "readwrite", function (s) { return s.clear(); })])
+        .then(function () { location.reload(); });
+    }
+  });
+
+  /* ================= Auto-lock and panic ================= */
+  var idleTimer = null;
+  function bumpIdle() { clearTimeout(idleTimer); idleTimer = setTimeout(function () { if (session) lock(); }, 120000); }
+  vaultEl.addEventListener("input", bumpIdle);
+  /* The photo picker and share sheet can briefly hide the page; don't lock for those. */
+  var holdUntil = 0;
+  function holdLock() { holdUntil = Date.now() + 90000; }
+  function maybeLock() { if (session && Date.now() > holdUntil) lock(); }
+  document.addEventListener("visibilitychange", function () { if (document.hidden) maybeLock(); else holdUntil = Math.min(holdUntil, Date.now() + 1500); });
+  window.addEventListener("pagehide", maybeLock);
+  var flipOn = false, downSince = 0;
+  function onOrient(e) {
+    if (!session || !session.data.settings.flip) return;
+    var down = Math.abs(e.beta || 0) > 150;
+    if (down) { if (!downSince) downSince = Date.now(); else if (Date.now() - downSince > 300) { downSince = 0; lock(); } }
+    else downSince = 0;
+  }
+  function setupFlip() {
+    if (!flipOn && session && session.data.settings.flip) { window.addEventListener("deviceorientation", onOrient); flipOn = true; }
+  }
+
+  /* ================= Boot ================= */
+  openDB().then(function () { return kvGet("salt"); }).then(function (s) {
+    if (s) salt = s;
+    else { setupStep = 1; setupShow(); }
+  }).catch(function () { toast("Storage unavailable"); });
+  show("0");
+})();
+</script>
+</body>
+</html>
