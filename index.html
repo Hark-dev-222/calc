@@ -42,7 +42,7 @@
   #vault { position: fixed; inset: 0; background: #0b0b0d; overflow-y: auto; -webkit-overflow-scrolling: touch;
     padding: calc(env(safe-area-inset-top) + 8px) 16px calc(env(safe-area-inset-bottom) + 30px); }
   .bar { display: flex; align-items: center; gap: 10px; margin: 6px 0 18px; }
-  .bar h1 { flex: 1; font-size: 28px; margin: 0; }
+  .bar h1 { flex: 1; min-width: 0; font-size: 28px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .btn { border: 0; border-radius: 14px; background: #2c2c2e; color: #fff; font-size: 17px; font-weight: 600;
     padding: 14px 18px; min-height: 50px; font-family: inherit; touch-action: manipulation; }
   .btn.pri { background: #0a84ff; }
@@ -72,7 +72,8 @@
   .inline .field { flex: 1; }
   .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
   .viewer img, .viewer video, .viewer iframe { width: 100%; border-radius: 12px; background: #1c1c1e; }
-  .viewer iframe { height: 70vh; border: 0; background: #fff; }
+  .viewer img, .viewer video { max-height: 50vh; object-fit: contain; }   /* keep Share and Delete on screen */
+  .viewer iframe { height: 50vh; border: 0; background: #fff; }
   .note { color: #8e8e93; font-size: 14px; line-height: 1.4; margin-top: 10px; }
   .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 30px); transform: translateX(-50%);
     background: #2c2c2e; color: #fff; padding: 12px 18px; border-radius: 12px; font-size: 15px; z-index: 50; }
