@@ -512,25 +512,72 @@
     notes:     { name: "Notes", ic: "📝" },
     passwords: { name: "Passwords", ic: "🔑" },
     cards:     { name: "Cards & Accounts", ic: "💳" },
-    apps:      { name: "App Shortcuts", ic: "🚀" }
+    apps:      { name: "Links & Apps", ic: "🔗" }
   };
   var FIELDS = {
     notes: [["title", "Title"], ["body", "Note", "area"]],
     passwords: [["site", "Site or app"], ["user", "Username or email"], ["pass", "Password", "pass"], ["notes", "Notes", "area"]],
     cards: [["name", "Name (bank, card, wallet)"], ["number", "Number"], ["details", "Details (expiry, PIN hints, routing, seed-phrase notes)", "area"]],
-    apps: [["name", "Name"], ["url", "Link that opens the app (e.g. coinbase://)"], ["icon", "Emoji icon"]]
+    apps: [["name", "Name"], ["url", "Web address, or app link (e.g. coinbase.com or coinbase://)"], ["icon", "Emoji icon"]]
   };
+  /* Ready-made folders: [name, what to keep in it] */
+  var SUGGEST = {
+    files: [
+      ["IDs & Passports", "Photos of passports, driver's license, Social Security card, birth certificate"],
+      ["Insurance", "Health, car, home and life insurance cards and policies"],
+      ["Medical", "Prescriptions, allergies, vaccine records, test results"],
+      ["Money & Taxes", "Tax returns, statements, loan and account documents"],
+      ["Home & Car", "Lease or deed, car title, registration"],
+      ["Receipts & Valuables", "Receipts, warranties, photos and serial numbers of valuables"],
+      ["Private Photos & Videos", "Anything you'd rather keep out of Photos"]
+    ],
+    passwords: [
+      ["Banking", "Banks, credit cards, loans"],
+      ["Crypto Accounts", "Exchange logins only. Keep recovery phrases on paper, not here"],
+      ["Email", "The accounts that can reset your other passwords"],
+      ["Shopping & Subscriptions", "Stores, streaming, deliveries"],
+      ["Work", "Work logins, if your employer allows it"]
+    ],
+    notes: [
+      ["Backup Codes", "Two-factor backup codes. Keep a paper copy too"],
+      ["Support & Emergency Numbers", "Lost-card lines, insurance claims, doctors, family"],
+      ["Account List", "Which accounts you have and where, without the passwords"],
+      ["Wi-Fi & Devices", "Network names, router details, serial numbers"]
+    ],
+    apps: [
+      ["Money", "Banks, cards, payment sites"],
+      ["Crypto", "Coinbase and other exchanges, from addresses you trust"],
+      ["Health & Insurance", "Patient portals, insurance sites"],
+      ["Shopping", "Stores and deliveries"]
+    ]
+  };
+  function hintFor(s, name) { var m = (SUGGEST[s] || []).filter(function (x) { return x[0] === name; })[0]; return m ? m[1] : ""; }
+  /* "coinbase.com" becomes "https://coinbase.com"; app links are kept. Empty string = not usable. */
+  function normLink(u) {
+    u = String(u || "").trim();
+    if (!u || /\s/.test(u) || /^(javascript|data|blob|file|vbscript):/i.test(u)) return "";
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(u) || /^(tel|mailto|sms|facetime):/i.test(u)) return u;
+    return /^[^\/?#:]+\.[^\/?#:.]{2,}(:\d+)?([\/?#]|$)/.test(u) ? "https://" + u : "";
+  }
   var APP_PRESETS = [
-    { name: "Coinbase", url: "coinbase://", icon: "🪙" },
-    { name: "Coinbase Wallet", url: "cbwallet://", icon: "👛" },
-    { name: "Robinhood", url: "robinhood://", icon: "📈" },
-    { name: "PayPal", url: "paypal://", icon: "🅿️" },
-    { name: "Venmo", url: "venmo://", icon: "💸" },
-    { name: "Cash App", url: "cashme://", icon: "💵" }
+    { name: "Coinbase website", url: "https://www.coinbase.com", icon: "🪙" },
+    { name: "PayPal website", url: "https://www.paypal.com", icon: "🅿️" },
+    { name: "Venmo website", url: "https://venmo.com", icon: "💸" },
+    { name: "Cash App website", url: "https://cash.app", icon: "💵" },
+    { name: "Robinhood website", url: "https://robinhood.com", icon: "📈" },
+    { name: "Chase website", url: "https://www.chase.com", icon: "🏦" },
+    { name: "Bank of America website", url: "https://www.bankofamerica.com", icon: "🏦" },
+    { name: "Wells Fargo website", url: "https://www.wellsfargo.com", icon: "🏦" },
+    { name: "Coinbase app", url: "coinbase://", icon: "🪙" },
+    { name: "Coinbase Wallet app", url: "cbwallet://", icon: "👛" },
+    { name: "Robinhood app", url: "robinhood://", icon: "📈" },
+    { name: "PayPal app", url: "paypal://", icon: "🅿️" },
+    { name: "Venmo app", url: "venmo://", icon: "💸" },
+    { name: "Cash App app", url: "cashme://", icon: "💵" }
   ];
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
-  var FOLDERED = ["files", "passwords", "notes"];
+  var FOLDERED = ["files", "passwords", "notes", "apps"];
   function isFoldered(s) { return FOLDERED.indexOf(s) >= 0; }
   function folderList(s) { return (session.data.folders && session.data.folders[s]) || []; }
   function folderById(s, id) { return id ? folderList(s).filter(function (f) { return f.id === id; })[0] || null : null; }
@@ -629,12 +676,12 @@
         "<div id='prog' class='prog hidden'></div>";
     } else {
       h += "<div class='actions' style='margin:0 0 16px'><button class='btn pri' data-a='new' data-s='" + s + "'>＋ New</button>" +
-        (s === "apps" ? "<button class='btn' data-a='presets'>Common apps</button>" : "") + "</div>";
+        (s === "apps" ? "<button class='btn' data-a='presets'>Common links</button>" : "") + "</div>";
     }
     if (isFoldered(s)) {
       h += fo ? "<div class='actions' style='margin:-6px 0 16px'><button class='btn' data-a='renfolder' data-s='" + s + "'>✏️ Rename folder</button>" +
           "<button class='btn warn' data-a='delfolder' data-s='" + s + "'>Delete folder</button></div>"
-        : "<div class='actions' style='margin:-6px 0 16px'><button class='btn' data-a='newfolder' data-s='" + s + "'>📁 New folder</button></div>";
+        : "<div class='actions' style='margin:-6px 0 16px'><button class='btn' data-a='newfolder' data-s='" + s + "'>📁 New folder</button><button class='btn' data-a='suggest' data-s='" + s + "'>💡 Suggested folders</button></div>";
     }
     h += "<div class='list'>";
     var folders = (isFoldered(s) && !fo) ? folderList(s) : [];
@@ -643,7 +690,7 @@
       h += "<div class='row folder' data-a='openfolder' data-s='" + s + "' data-id='" + f.id + "'><div class='thumb'>📁</div><div class='t'><b>" + esc(f.name) +
         "</b><span>" + n + " item" + (n === 1 ? "" : "s") + "</span></div><span style='color:#555'>›</span></div>";
     });
-    if (!items.length && !folders.length) h += "<div class='empty'>" + (fo ? "This folder is empty." : "Nothing here yet.") + "</div>";
+    if (!items.length && !folders.length) h += "<div class='empty'>" + (fo ? (hintFor(s, fo.name) ? "Good things to keep here: " + esc(hintFor(s, fo.name)) + "." : "This folder is empty.") : "Nothing here yet.") + "</div>";
     items.forEach(function (it) {
       var title, sub, thumb;
       if (s === "files") { title = it.name; sub = sizeStr(it.size) + " · " + new Date(it.added).toLocaleDateString(); thumb = "<div class='thumb' data-th='" + it.id + "'>" + fileIcon(it.type) + "</div>"; }
@@ -781,19 +828,38 @@
     });
     if (isFoldered(s)) h += "<label>Folder</label>" + folderSelect(s, itemFolder(s, it), "data-f='folder' data-fs='" + s + "'");
     h += "<div class='actions'><button class='btn pri' data-a='saveitem' data-s='" + s + "' data-id='" + it.id + "' data-new='" + (isNew ? 1 : 0) + "'>Save</button>";
-    if (s === "apps" && !isNew) h += "<button class='btn' data-a='launch' data-id='" + it.id + "'>Open app</button>";
+    if (s === "apps" && !isNew) h += "<button class='btn' data-a='launch' data-id='" + it.id + "'>Open</button>";
     if (!isNew) h += "<button class='btn warn' data-a='delitem' data-s='" + s + "' data-id='" + it.id + "'>Delete</button>";
     h += "</div>";
-    if (s === "apps") h += "<div class='note'>Tip: remove the real app from your Home Screen (press and hold it, Remove App, Remove from Home Screen) and turn off its Search options in Settings → Apps. Then open it from here.</div>";
+    if (s === "apps") h += "<div class='note'>Tip for apps: remove the real app from your Home Screen (press and hold it, Remove App, Remove from Home Screen) and turn off its Search options in Settings → Apps. Then open it from here.</div>";
     vaultEl.innerHTML = h; vaultEl.scrollTop = 0;
   }
 
+  function renderSuggest(s) {
+    var have = folderList(s).map(function (f) { return f.name.toLowerCase(); }), left = 0;
+    var rows = SUGGEST[s].map(function (x, i) {
+      var on = have.indexOf(x[0].toLowerCase()) >= 0; if (!on) left++;
+      return "<div class='row'" + (on ? "" : " data-a='addsuggest' data-s='" + s + "' data-i='" + i + "'") + "><div class='thumb'>📁</div><div class='t'><b>" + esc(x[0]) +
+        "</b><span style='white-space:normal'>" + esc(x[1]) + "</span></div><span style='color:" + (on ? "#8e8e93'>Added" : "#0a84ff'>Add") + "</span></div>";
+    }).join("");
+    vaultEl.innerHTML = bar("Suggestions", s) + "<div class='note' style='margin:-6px 0 14px'>Folders for " + esc(SECTIONS[s].name) + ". Tap the ones you want. You can rename or delete them later.</div>" +
+      (left > 1 ? "<div class='actions' style='margin:0 0 16px'><button class='btn pri' data-a='addsuggest' data-s='" + s + "' data-i='all'>Add all</button></div>" : "") + "<div class='list'>" + rows + "</div>";
+  }
+  function addSuggested(s, which) {
+    SUGGEST[s].forEach(function (x, i) {
+      if (which !== "all" && +which !== i) return;
+      if (folderList(s).some(function (f) { return f.name.toLowerCase() === x[0].toLowerCase(); })) return;
+      folderList(s).push({ id: uid(), name: x[0] });
+    });
+    folderList(s).sort(function (a, b) { return a.name.localeCompare(b.name); });
+  }
+
   function renderPresets() {
-    var h = bar("Common apps", "apps") + "<div class='list'>";
+    var h = bar("Common links", "apps") + "<div class='list'>";
     APP_PRESETS.forEach(function (p, i) {
       h += "<div class='row' data-a='addpreset' data-i='" + i + "'><div class='thumb'>" + p.icon + "</div><div class='t'><b>" + p.name + "</b><span>" + p.url + "</span></div><span style='color:#0a84ff'>Add</span></div>";
     });
-    h += "</div><div class='note'>A shortcut only works if that app is installed on this phone.</div>";
+    h += "</div><div class='note'>The ones marked app only work if that app is installed on this phone.</div>";
     vaultEl.innerHTML = h;
   }
 
@@ -923,9 +989,16 @@
       if (link) downloadIn(link.trim());
       return;
     }
+    if (a === "suggest") { vaultEl.scrollTop = 0; return renderSuggest(el.dataset.s); }
+    if (a === "addsuggest") {
+      var gs = el.dataset.s; addSuggested(gs, el.dataset.i);
+      return save().then(function () { toast(el.dataset.i === "all" ? "Folders added" : "Folder added"); renderSuggest(gs); });
+    }
     if (a === "presets") return renderPresets();
     if (a === "addpreset") {
-      var p = APP_PRESETS[+el.dataset.i]; d.apps.push({ id: uid(), name: p.name, url: p.url, icon: p.icon });
+      var p = APP_PRESETS[+el.dataset.i]; var pr = { id: uid(), name: p.name, url: p.url, icon: p.icon };
+      if (openFolderId("apps")) pr.folder = openFolderId("apps");
+      d.apps.push(pr);
       return save().then(function () { toast("Added " + p.name); renderSection("apps"); });
     }
     if (a === "open") {
@@ -934,7 +1007,8 @@
     }
     if (a === "launch") {
       var ap = d.apps.filter(function (x) { return x.id === el.dataset.id; })[0];
-      if (ap && ap.url) { var url = ap.url; lock(); window.location.href = url; }
+      if (ap && !normLink(ap.url)) return toast("This link needs fixing. Edit it in Links & Apps.");
+      if (ap) { var url = normLink(ap.url); lock(); window.location.href = url; }
       return;
     }
     if (a === "reveal") { var pi = el.parentNode.querySelector("input"); pi.type = pi.type === "password" ? "text" : "password"; return; }
@@ -951,6 +1025,11 @@
     if (a === "saveitem") {
       var sec = el.dataset.s, obj = { id: el.dataset.id };
       vaultEl.querySelectorAll("[data-f]").forEach(function (f) { obj[f.dataset.f] = f.value; });
+      if (sec === "apps") {
+        var good = normLink(obj.url);
+        if (!good) return toast("Enter an address like coinbase.com");
+        obj.url = good;
+      }
       if ("folder" in obj && (!obj.folder || obj.folder === "__new" || !folderById(sec, obj.folder))) delete obj.folder;
       if (el.dataset["new"] === "1") d[sec].unshift(obj);
       else d[sec] = d[sec].map(function (x) { return x.id === obj.id ? obj : x; });
