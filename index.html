@@ -11,6 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <title>Calculator</title>
+<!-- b:fldr1 -->
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; background: #000; color: #fff;
@@ -76,6 +77,10 @@
   .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 30px); transform: translateX(-50%);
     background: #2c2c2e; color: #fff; padding: 12px 18px; border-radius: 12px; font-size: 15px; z-index: 50; }
   .prog { color: #8e8e93; font-size: 15px; margin: 8px 0; }
+  .row.folder { min-height: 64px; }
+  .row.folder .thumb { background: #1f3a5c; }
+  select.field { min-height: 52px; -webkit-appearance: none; appearance: none; }
+  .crumb { color: #8e8e93; font-size: 14px; margin: -10px 0 14px; }
 </style>
 </head>
 <body>
@@ -171,9 +176,10 @@
   var salt = null;                  // random, per phone
   var session = null;               // { key, slot, data } while a vault is open
   var setupStep = 0, setupCodes = [];
+  var curFolder = {};               // open folder id per section, while the vault is open
 
   function blankVault(decoy) {
-    var d = { notes: [], passwords: [], cards: [], apps: [], files: [], settings: { flip: false } };
+    var d = { notes: [], passwords: [], cards: [], apps: [], files: [], settings: { flip: false }, folders: { files: [], passwords: [], notes: [] } };
     if (decoy) {
       d.notes = [
         { id: uid(), title: "Groceries", body: "Eggs\nRice\nBananas\nCoffee\nPaper towels" },
@@ -350,6 +356,32 @@
   ];
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  var FOLDERED = ["files", "passwords", "notes"];
+  function isFoldered(s) { return FOLDERED.indexOf(s) >= 0; }
+  function folderList(s) { return (session.data.folders && session.data.folders[s]) || []; }
+  function folderById(s, id) { return id ? folderList(s).filter(function (f) { return f.id === id; })[0] || null : null; }
+  function itemFolder(s, it) { return folderById(s, it.folder) ? it.folder : null; }   // missing folder = top level
+  function openFolderId(s) { var id = curFolder[s]; return folderById(s, id) ? id : null; }
+  function askFolderName(s, current) {
+    var n = prompt(current ? "Rename folder" : "New folder name", current || "");
+    if (n == null) return null;
+    n = n.trim().slice(0, 60);
+    if (!n) { toast("Folder needs a name"); return null; }
+    var clash = folderList(s).filter(function (f) { return f.name.toLowerCase() === n.toLowerCase() && f.name !== current; })[0];
+    if (clash) { toast("There's already a folder called " + clash.name); return null; }
+    return n;
+  }
+  function createFolder(s) {
+    var n = askFolderName(s, ""); if (!n) return null;
+    var f = { id: uid(), name: n }; folderList(s).push(f);
+    folderList(s).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    return f;
+  }
+  function folderSelect(s, current, attrs) {
+    var h = "<select class='field' " + attrs + "><option value=''>No folder (top level)</option>";
+    folderList(s).forEach(function (f) { h += "<option value='" + f.id + "'" + (f.id === current ? " selected" : "") + ">📁 " + esc(f.name) + "</option>"; });
+    return h + "<option value='__new'>＋ New folder…</option></select>";
+  }
   function save() { return encryptJSON(session.key, session.data).then(function (b) { return kvSet(session.slot, b); }); }
   function toast(msg) {
     var t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t);
@@ -360,6 +392,9 @@
 
   function openVault(key, slot, data) {
     data.files = data.files || []; data.apps = data.apps || []; data.settings = data.settings || { flip: false };
+    data.folders = data.folders || {};
+    FOLDERED.forEach(function (k) { data.folders[k] = data.folders[k] || []; });
+    curFolder = {};
     session = { key: key, slot: slot, data: data };
     document.getElementById("calc").classList.add("hidden");
     vaultEl.classList.remove("hidden");
@@ -368,7 +403,7 @@
   }
   function lock() {
     revokeAll();
-    session = null;
+    session = null; curFolder = {};
     vaultEl.innerHTML = ""; vaultEl.classList.add("hidden");
     document.getElementById("calc").classList.remove("hidden");
     press("AC"); press("AC");
@@ -407,7 +442,10 @@
 
   function renderSection(s) {
     revokeAll();
-    var d = session.data, items = d[s], h = bar(SECTIONS[s].name, "home");
+    var d = session.data, fid = isFoldered(s) ? openFolderId(s) : null, fo = folderById(s, fid);
+    curFolder[s] = fid;
+    var items = isFoldered(s) ? d[s].filter(function (it) { return itemFolder(s, it) === fid; }) : d[s];
+    var h = fo ? bar(fo.name, "up:" + s) + "<div class='crumb'>" + esc(SECTIONS[s].name) + " › 📁 " + esc(fo.name) + "</div>" : bar(SECTIONS[s].name, "home");
     if (s === "files") {
       h += "<div class='actions' style='margin:0 0 16px'><button class='btn pri' data-a='camera'>📷 Camera</button><button class='btn pri' data-a='pick'>＋ Add files</button>" +
         "<button class='btn' data-a='paste'>📋 Paste</button><button class='btn' data-a='fromlink'>🔗 From link</button></div>" +
@@ -419,8 +457,19 @@
       h += "<div class='actions' style='margin:0 0 16px'><button class='btn pri' data-a='new' data-s='" + s + "'>＋ New</button>" +
         (s === "apps" ? "<button class='btn' data-a='presets'>Common apps</button>" : "") + "</div>";
     }
+    if (isFoldered(s)) {
+      h += fo ? "<div class='actions' style='margin:-6px 0 16px'><button class='btn' data-a='renfolder' data-s='" + s + "'>✏️ Rename folder</button>" +
+          "<button class='btn warn' data-a='delfolder' data-s='" + s + "'>Delete folder</button></div>"
+        : "<div class='actions' style='margin:-6px 0 16px'><button class='btn' data-a='newfolder' data-s='" + s + "'>📁 New folder</button></div>";
+    }
     h += "<div class='list'>";
-    if (!items.length) h += "<div class='empty'>Nothing here yet.</div>";
+    var folders = (isFoldered(s) && !fo) ? folderList(s) : [];
+    folders.forEach(function (f) {
+      var n = d[s].filter(function (it) { return it.folder === f.id; }).length;
+      h += "<div class='row folder' data-a='openfolder' data-s='" + s + "' data-id='" + f.id + "'><div class='thumb'>📁</div><div class='t'><b>" + esc(f.name) +
+        "</b><span>" + n + " item" + (n === 1 ? "" : "s") + "</span></div><span style='color:#555'>›</span></div>";
+    });
+    if (!items.length && !folders.length) h += "<div class='empty'>" + (fo ? "This folder is empty." : "Nothing here yet.") + "</div>";
     items.forEach(function (it) {
       var title, sub, thumb;
       if (s === "files") { title = it.name; sub = sizeStr(it.size) + " · " + new Date(it.added).toLocaleDateString(); thumb = "<div class='thumb' data-th='" + it.id + "'>" + fileIcon(it.type) + "</div>"; }
@@ -454,8 +503,9 @@
     }).catch(function () {});
   }
 
-  function addFiles(list) {
+  function addFiles(list, folder) {
     var files = Array.prototype.slice.call(list || []); if (!files.length) return;
+    if (folder === undefined) folder = curFolder.files || null;
     var prog = document.getElementById("prog"); prog.classList.remove("hidden");
     var i = 0;
     (function next() {
@@ -465,7 +515,9 @@
         .then(function (box) {
           var id = uid();
           return fileSet(id, box).then(function () {
-            session.data.files.unshift({ id: id, name: f.name || "file", type: f.type || "application/octet-stream", size: f.size, added: Date.now() });
+            var rec = { id: id, name: f.name || "file", type: f.type || "application/octet-stream", size: f.size, added: Date.now() };
+            if (folder && folderById("files", folder)) rec.folder = folder;
+            session.data.files.unshift(rec);
           });
         })
         .then(next, function () { toast("Couldn't save " + f.name + " (phone storage full?)"); next(); });
@@ -481,12 +533,13 @@
   }
   function downloadIn(u) {
     if (!/^https?:\/\//i.test(u)) { toast("Use a full web address starting with https://"); return; }
+    var fo = curFolder.files || null;
     var prog = document.getElementById("prog"); prog.classList.remove("hidden"); prog.textContent = "Downloading…";
     fetch(u, { credentials: "omit", referrerPolicy: "no-referrer" }).then(function (r) {
       if (!r.ok) throw new Error("http");
       return r.blob();
     }).then(function (b) {
-      addFiles([new File([b], nameFromURL(u, b.type), { type: b.type || "application/octet-stream" })]);
+      addFiles([new File([b], nameFromURL(u, b.type), { type: b.type || "application/octet-stream" })], fo);
     }).catch(function () {
       prog.classList.add("hidden");
       toast("That site blocks direct downloads. Use Add files instead.");
@@ -494,6 +547,7 @@
   }
   function pasteIn() {
     if (!navigator.clipboard || !navigator.clipboard.read) { toast("Paste isn't supported here"); return; }
+    var fo = curFolder.files || null;
     navigator.clipboard.read().then(function (items) {
       var jobs = [], textJob = null;
       items.forEach(function (item) {
@@ -504,7 +558,7 @@
         }));
         else if (item.types.indexOf("text/plain") >= 0) textJob = item.getType("text/plain").then(function (b) { return b.text(); });
       });
-      if (jobs.length) return Promise.all(jobs).then(addFiles);
+      if (jobs.length) return Promise.all(jobs).then(function (fl) { addFiles(fl, fo); });
       if (textJob) return textJob.then(function (txt) {
         txt = (txt || "").trim();
         if (/^https?:\/\//i.test(txt)) downloadIn(txt); else toast("Nothing to paste. Copy a picture or a file link first.");
@@ -518,7 +572,8 @@
     var h = bar(it.name, "files") + "<div class='viewer' id='viewer'><div class='prog'>Decrypting…</div></div>" +
       "<div class='actions'><button class='btn' data-a='share' data-id='" + it.id + "'>Share or save out</button>" +
       "<button class='btn warn' data-a='delfile' data-id='" + it.id + "'>Delete</button></div>" +
-      "<div class='note'>" + esc(it.type) + " · " + sizeStr(it.size) + "</div>";
+      "<div class='note'>" + esc(it.type) + " · " + sizeStr(it.size) + "</div>" +
+      "<label style='margin-top:22px'>Folder (pick one to move this file)</label>" + folderSelect("files", itemFolder("files", it), "data-move='" + it.id + "'");
     vaultEl.innerHTML = h; vaultEl.scrollTop = 0;
     fileGet(it.id).then(function (box) { return decryptBytes(session.key, box); }).then(function (bytes) {
       var blob = new Blob([bytes], { type: it.type }), u = URL.createObjectURL(blob); objectURLs.push(u);
@@ -540,6 +595,7 @@
 
   function renderEdit(s, it) {
     var isNew = !it; it = it || { id: uid() };
+    if (isNew && isFoldered(s) && openFolderId(s)) it.folder = openFolderId(s);
     var h = bar(isNew ? "New" : (SECTIONS[s].name), s);
     FIELDS[s].forEach(function (f) {
       var val = esc(it[f[0]] || "");
@@ -549,6 +605,7 @@
         "<button class='btn small' data-a='reveal'>👁</button><button class='btn small' data-a='gen'>🎲</button><button class='btn small' data-a='copy'>Copy</button></div>";
       else h += "<input class='field' autocomplete='off' autocorrect='off' spellcheck='false' autocapitalize='off' data-f='" + f[0] + "' value='" + val + "'>";
     });
+    if (isFoldered(s)) h += "<label>Folder</label>" + folderSelect(s, itemFolder(s, it), "data-f='folder' data-fs='" + s + "'");
     h += "<div class='actions'><button class='btn pri' data-a='saveitem' data-s='" + s + "' data-id='" + it.id + "' data-new='" + (isNew ? 1 : 0) + "'>Save</button>";
     if (s === "apps" && !isNew) h += "<button class='btn' data-a='launch' data-id='" + it.id + "'>Open app</button>";
     if (!isNew) h += "<button class='btn warn' data-a='delitem' data-s='" + s + "' data-id='" + it.id + "'>Delete</button>";
@@ -588,7 +645,32 @@
     bumpIdle();
     var a = el.dataset.a, d = session.data;
     if (a === "lock") return lock();
-    if (a === "back") { var to = el.dataset.to; return to === "home" ? renderHome() : renderSection(to); }
+    if (a === "back") {
+      var to = el.dataset.to;
+      if (to.indexOf("up:") === 0) { to = to.slice(3); curFolder[to] = null; }
+      return to === "home" ? renderHome() : renderSection(to);
+    }
+    if (a === "openfolder") { curFolder[el.dataset.s] = el.dataset.id; return renderSection(el.dataset.s); }
+    if (a === "newfolder") {
+      var nf = createFolder(el.dataset.s); if (!nf) return;
+      curFolder[el.dataset.s] = nf.id;
+      return save().then(function () { toast("Folder created"); renderSection(el.dataset.s); });
+    }
+    if (a === "renfolder") {
+      var rs = el.dataset.s, rf = folderById(rs, openFolderId(rs)); if (!rf) return;
+      var rn = askFolderName(rs, rf.name); if (!rn || rn === rf.name) return;
+      rf.name = rn; folderList(rs).sort(function (x, y) { return x.name.localeCompare(y.name); });
+      return save().then(function () { toast("Renamed"); renderSection(rs); });
+    }
+    if (a === "delfolder") {
+      var ds = el.dataset.s, df = folderById(ds, openFolderId(ds)); if (!df) return;
+      var cnt = d[ds].filter(function (x) { return x.folder === df.id; }).length;
+      if (!confirm("Delete the folder \"" + df.name + "\"?" + (cnt ? " Its " + cnt + " item" + (cnt === 1 ? "" : "s") + " will move to the top level, not be deleted." : ""))) return;
+      d[ds].forEach(function (x) { if (x.folder === df.id) delete x.folder; });
+      d.folders[ds] = folderList(ds).filter(function (x) { return x.id !== df.id; });
+      curFolder[ds] = null;
+      return save().then(function () { toast("Folder deleted"); renderSection(ds); });
+    }
     if (a === "sec") return renderSection(el.dataset.s);
     if (a === "settings") return renderSettings();
     if (a === "pick") { holdLock(); return document.getElementById("filePick").click(); }
@@ -628,6 +710,7 @@
     if (a === "saveitem") {
       var sec = el.dataset.s, obj = { id: el.dataset.id };
       vaultEl.querySelectorAll("[data-f]").forEach(function (f) { obj[f.dataset.f] = f.value; });
+      if ("folder" in obj && (!obj.folder || obj.folder === "__new" || !folderById(sec, obj.folder))) delete obj.folder;
       if (el.dataset["new"] === "1") d[sec].unshift(obj);
       else d[sec] = d[sec].map(function (x) { return x.id === obj.id ? obj : x; });
       return save().then(function () { toast("Saved"); renderSection(sec); });
@@ -683,6 +766,27 @@
       return Promise.all([idb("kv", "readwrite", function (s) { return s.clear(); }), idb("files", "readwrite", function (s) { return s.clear(); })])
         .then(function () { location.reload(); });
     }
+  });
+
+  vaultEl.addEventListener("change", function (e) {
+    var sel = e.target; if (!session || sel.tagName !== "SELECT") return;
+    bumpIdle();
+    var s = sel.dataset.move ? "files" : sel.dataset.fs; if (!s) return;
+    var prev = sel.getAttribute("data-prev"); if (prev == null) prev = sel.querySelector("option[selected]") ? sel.querySelector("option[selected]").value : "";
+    var made = null;
+    if (sel.value === "__new") {
+      made = createFolder(s);
+      if (!made) { sel.value = prev; return; }
+      var opt = document.createElement("option"); opt.value = made.id; opt.textContent = "📁 " + made.name;
+      sel.insertBefore(opt, sel.querySelector("option[value='__new']")); sel.value = made.id;
+    }
+    sel.setAttribute("data-prev", sel.value);
+    if (sel.dataset.move) {
+      var it = session.data.files.filter(function (x) { return x.id === sel.dataset.move; })[0]; if (!it) return;
+      if (sel.value) it.folder = sel.value; else delete it.folder;
+      var fn = folderById("files", sel.value);
+      save().then(function () { toast(fn ? "Moved to " + fn.name : "Moved to top level"); });
+    } else if (made) save();
   });
 
   /* ================= Auto-lock and panic ================= */
