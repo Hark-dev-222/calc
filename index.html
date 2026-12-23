@@ -171,7 +171,173 @@
   function encryptJSON(key, obj) { return encryptBytes(key, enc.encode(JSON.stringify(obj))); }
   function decryptJSON(key, box) { return decryptBytes(key, box).then(function (b) { return JSON.parse(dec.decode(b)); }); }
 
+  /* ================= Safe bulk changes =================
+     New copies are written beside the old ones, then swapped in with a single database
+     transaction. If anything interrupts it, the vault is left exactly as it was. */
+  var busy = false;
+  function newId() { return uid() + Array.prototype.map.call(rand(4), function (b) { return b.toString(16); }).join(""); }
+  function stageBegin(ids) { var m = { token: newId(), ids: ids }; return kvSet("staged", m).then(function () { return m; }); }
+  function stageCommit(m, slot, box, oldIds) {
+    return new Promise(function (res, rej) {
+      var tx = db.transaction(["kv", "files"], "readwrite"), kv = tx.objectStore("kv"), fs = tx.objectStore("files");
+      var q = kv.get("staged");
+      q.onsuccess = function () {
+        if (!q.result || q.result.token !== m.token) { tx.abort(); return; }
+        kv.put(box, slot); kv.delete("staged");
+        oldIds.forEach(function (id) { fs.delete(id); });
+      };
+      tx.oncomplete = function () { res(); };
+      tx.onabort = tx.onerror = function () { rej(tx.error || new Error("not saved")); };
+    });
+  }
+  function stageCleanup(token) {   // no token: clear whatever an interrupted change left behind
+    return new Promise(function (res) {
+      var tx = db.transaction(["kv", "files"], "readwrite"), kv = tx.objectStore("kv"), fs = tx.objectStore("files");
+      var q = kv.get("staged");
+      q.onsuccess = function () {
+        var m = q.result; if (!m || (token && m.token !== token)) return;
+        m.ids.forEach(function (id) { fs.delete(id); }); kv.delete("staged");
+      };
+      tx.oncomplete = tx.onabort = tx.onerror = function () { res(); };
+    });
+  }
+  function stillOpen(ses) { if (session !== ses) throw new Error("locked"); }
+  function eachInTurn(list, fn) {
+    return list.reduce(function (c, x, i) { return c.then(function () { return fn(x, i); }); }, Promise.resolve());
+  }
+
+  function changeCode(ses, newKey, onProgress) {
+    var data = JSON.parse(JSON.stringify(ses.data)), ids = data.files.map(newId), oldIds = [], mark;
+    return stageBegin(ids).then(function (m) {
+      mark = m;
+      return eachInTurn(data.files, function (f, i) {
+        stillOpen(ses); onProgress(i + 1, data.files.length);
+        return fileGet(f.id).then(function (box) {
+          if (!box) return;
+          return decryptBytes(ses.key, box).then(function (bytes) { return encryptBytes(newKey, bytes); }, function () {
+            // Older versions could be interrupted half way, leaving files already on the new code.
+            return decryptBytes(newKey, box).then(function () { return box; }, function () { return null; });
+          }).then(function (nb) {
+            if (!nb) return;   // unreadable either way: leave it untouched
+            return fileSet(ids[i], nb).then(function () { oldIds.push(f.id); f.bid = f.bid || f.id; f.id = ids[i]; });
+          });
+        });
+      });
+    }).then(function () { return encryptJSON(newKey, data); })
+      .then(function (box) { stillOpen(ses); return stageCommit(mark, ses.slot, box, oldIds); })
+      .then(function () { ses.key = newKey; ses.data = data; })
+      .catch(function (e) { return (mark ? stageCleanup(mark.token) : Promise.resolve()).then(function () { throw e; }); });
+  }
+
+  /* ================= Backup file =================
+     salt(16) | iv+encrypted manifest length | iv+encrypted manifest | iv+encrypted file ...
+     Its key comes only from the backup passphrase, never from the calculator code. */
+  var B_ITER = 600000, B_HEAD = 16 + 12 + 4 + 16, B_MIN = 16;
+  function normPhrase(p) { return p.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ""); }
+  function backupKey(phrase, slt) {
+    return crypto.subtle.importKey("raw", enc.encode("calc-backup|" + normPhrase(phrase)), "PBKDF2", false, ["deriveKey"]).then(function (b) {
+      return crypto.subtle.deriveKey({ name: "PBKDF2", salt: slt, iterations: B_ITER, hash: "SHA-256" }, b, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+    });
+  }
+  function sealPart(key, tag, bytes) {
+    var iv = rand(12);
+    return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv, additionalData: enc.encode(tag) }, key, bytes).then(function (ct) { return new Blob([iv, ct]); });
+  }
+  function openPart(key, tag, blob) {
+    return blob.arrayBuffer().then(function (b) {
+      return crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(b, 0, 12), additionalData: enc.encode(tag) }, key, new Uint8Array(b, 12));
+    }).then(function (pt) { return new Uint8Array(pt); });
+  }
+  function suggestPhrase() {   // 72 random bits, easy to copy onto paper
+    var c = "bdfghjklmnprstvz", v = "aiou", r = rand(12), out = "";
+    for (var i = 0; i < 12; i++) out += (i && i % 2 === 0 ? " " : "") + c[r[i] & 15] + v[(r[i] >> 4) & 3];
+    return out;
+  }
+  function makeBackup(ses, phrase, onProgress) {
+    var slt = rand(16), src = JSON.parse(JSON.stringify(ses.data)), parts = [], recs = [], skipped = 0, key;
+    return backupKey(phrase, slt).then(function (k) {
+      key = k;
+      return eachInTurn(src.files, function (f, i) {
+        stillOpen(ses); onProgress(i + 1, src.files.length);
+        return fileGet(f.id).then(function (box) { return box ? decryptBytes(ses.key, box).catch(function () { return null; }) : null; }).then(function (bytes) {
+          if (!bytes) { skipped++; return; }
+          return sealPart(key, "file" + recs.length, bytes).then(function (b) {
+            parts.push(b);
+            recs.push({ bid: f.bid || f.id, name: f.name, type: f.type, size: f.size, added: f.added, folder: f.folder, len: b.size });
+          });
+        });
+      });
+    }).then(function () {
+      src.files = recs;
+      return sealPart(key, "manifest", enc.encode(JSON.stringify({ v: 1, data: src })));
+    }).then(function (man) {
+      var n = new Uint8Array(4); new DataView(n.buffer).setUint32(0, man.size);
+      return sealPart(key, "length", n).then(function (head) {
+        stillOpen(ses);
+        return { blob: new Blob([slt, head, man].concat(parts), { type: "application/octet-stream" }), files: recs.length, skipped: skipped };
+      });
+    });
+  }
+  function restoreBackup(ses, file, phrase, onProgress) {
+    var key, mark, data = JSON.parse(JSON.stringify(ses.data)), added = 0, kept = 0;
+    return file.slice(0, B_HEAD).arrayBuffer().then(function (h) {
+      if (h.byteLength < B_HEAD) throw new Error("phrase");
+      return backupKey(phrase, new Uint8Array(h, 0, 16));
+    }).then(function (k) {
+      key = k;
+      return openPart(key, "length", file.slice(16, B_HEAD)).catch(function () { throw new Error("phrase"); });
+    }).then(function (n) {
+      var end = B_HEAD + new DataView(n.buffer).getUint32(0);
+      return openPart(key, "manifest", file.slice(B_HEAD, end)).then(function (b) {
+        var man = JSON.parse(dec.decode(b)), src = man.data, pos = end, fmap = {};
+        if (man.v !== 1) throw new Error("version");
+        src.files.forEach(function (f, i) { f.at = pos; f.i = i; pos += f.len; });
+        if (pos !== file.size) throw new Error("damaged");
+        FOLDERED.forEach(function (s) {
+          fmap[s] = {};
+          (src.folders[s] || []).forEach(function (f) {
+            var same = data.folders[s].filter(function (x) { return x.id === f.id || x.name.toLowerCase() === f.name.toLowerCase(); })[0];
+            if (!same) { same = { id: f.id, name: f.name }; data.folders[s].push(same); }
+            fmap[s][f.id] = same.id;
+          });
+          data.folders[s].sort(function (a, b) { return a.name.localeCompare(b.name); });
+        });
+        ["notes", "passwords", "cards", "apps"].forEach(function (s) {
+          (src[s] || []).forEach(function (it) {
+            if (data[s].some(function (x) { return x.id === it.id; })) { kept++; return; }
+            if (it.folder) it.folder = fmap[s] && fmap[s][it.folder];
+            data[s].push(it); added++;
+          });
+        });
+        var todo = src.files.filter(function (f) {
+          var here = data.files.some(function (x) { return (x.bid || x.id) === f.bid; });
+          if (here) kept++;
+          return !here;
+        });
+        var ids = todo.map(newId);
+        return stageBegin(ids).then(function (m) {
+          mark = m;
+          return eachInTurn(todo, function (f, i) {
+            stillOpen(ses); onProgress(i + 1, todo.length);
+            return openPart(key, "file" + f.i, file.slice(f.at, f.at + f.len)).catch(function () { throw new Error("damaged"); })
+              .then(function (bytes) { return encryptBytes(ses.key, bytes); })
+              .then(function (box) { return fileSet(ids[i], box); })
+              .then(function () {
+                var rec = { id: ids[i], bid: f.bid, name: f.name, type: f.type, size: f.size, added: f.added };
+                if (f.folder && fmap.files[f.folder]) rec.folder = fmap.files[f.folder];
+                data.files.push(rec); added++;
+              });
+          });
+        });
+      });
+    }).then(function () { return encryptJSON(ses.key, data); })
+      .then(function (box) { stillOpen(ses); return stageCommit(mark, ses.slot, box, []); })
+      .then(function () { ses.data = data; return { added: added, kept: kept }; })
+      .catch(function (e) { return (mark ? stageCleanup(mark.token) : Promise.resolve()).then(function () { throw e; }); });
+  }
+
   /* ================= State ================= */
+  var MIN_CODE = 10;                // for new codes only; an existing shorter code still opens
   var SLOTS = ["vA", "vB"];         // two vaults; which one is real is never written down
   var salt = null;                  // random, per phone
   var session = null;               // { key, slot, data } while a vault is open
@@ -296,15 +462,15 @@
   var tip = document.getElementById("setupTip");
   function setupShow() {
     tip.classList.remove("hidden");
-    if (setupStep === 1) tip.innerHTML = "<b>Setup, step 1 of 3.</b> Choose your <b>secret code</b>. Type it on the keypad, then press <b>=</b>. Use at least 4 keys. It can look like math, like 48×25.";
+    if (setupStep === 1) tip.innerHTML = "<b>Setup, step 1 of 3.</b> Choose your <b>secret code</b>. Type it on the keypad, then press <b>=</b>. Use at least 10 keys, counting + − × ÷. It can look like math, like 48×2591+306.";
     else if (setupStep === 2) tip.innerHTML = "<b>Step 2 of 3.</b> Type the same secret code again, then <b>=</b>.";
     else if (setupStep === 3) tip.innerHTML = "<b>Step 3 of 3.</b> Choose a different <b>decoy code</b> for under pressure. It opens a harmless fake vault. Type it, then <b>=</b>.";
-    else if (setupStep === 4) tip.innerHTML = "<b>Done.</b> From now on this looks like a plain calculator. Type your secret code and press = to open your vault. Write your codes down somewhere safe: nobody can recover them.<br><button class='btn pri small' id='tipOk'>Got it</button>";
+    else if (setupStep === 4) tip.innerHTML = "<b>Done.</b> From now on this looks like a plain calculator. Type your secret code and press = to open your vault. Write your codes down somewhere safe: nobody can recover them. Have a backup? Open your vault, then Settings, Restore.<br><button class='btn pri small' id='tipOk'>Got it</button>";
     var ok = document.getElementById("tipOk");
     if (ok) ok.onclick = function () { tip.classList.add("hidden"); press("AC"); press("AC"); };
   }
   function setupRecord(code) {
-    if (code.length < 4) { toast("Use at least 4 keys"); return; }
+    if (code.length < MIN_CODE) { toast("Use at least " + MIN_CODE + " keys"); return; }
     if (setupStep === 1) { setupCodes[0] = code; setupStep = 2; }
     else if (setupStep === 2) {
       if (code !== setupCodes[0]) { toast("Didn't match. Start again."); setupStep = 1; }
@@ -403,7 +569,7 @@
   }
   function lock() {
     revokeAll();
-    session = null; curFolder = {};
+    session = null; curFolder = {}; bkFile = null;
     vaultEl.innerHTML = ""; vaultEl.classList.add("hidden");
     document.getElementById("calc").classList.remove("hidden");
     press("AC"); press("AC");
@@ -421,7 +587,7 @@
       h += "<button class='tile' data-a='sec' data-s='" + k + "'><span class='ic'>" + SECTIONS[k].ic + "</span><span><div class='nm'>" +
         SECTIONS[k].name + "</div><div class='ct'>" + d[k].length + " item" + (d[k].length === 1 ? "" : "s") + "</div></span></button>";
     });
-    h += "<button class='tile' data-a='settings'><span class='ic'>⚙️</span><span><div class='nm'>Settings</div><div class='ct'>Codes, lock, wipe</div></span></button>";
+    h += "<button class='tile' data-a='settings'><span class='ic'>⚙️</span><span><div class='nm'>Settings</div><div class='ct'>Backup, codes, lock, wipe</div></span></button>";
     h += "</div>";
     var apps = d.apps;
     if (apps.length) {
@@ -626,17 +792,53 @@
   function renderSettings() {
     var st = session.data.settings;
     var h = bar("Settings", "home") +
-      "<label>Change the code for this vault</label><div class='inline'><input class='field' id='newCode' autocomplete='off' autocorrect='off' spellcheck='false' placeholder='New code, e.g. 48*25'></div>" +
+      "<label>Backup</label><div class='actions' style='margin-top:0'><button class='btn pri' data-a='backup'>Back up</button><button class='btn' data-a='restore'>Restore</button></div>" +
+      "<div class='note' style='margin-bottom:26px'>Last backup: " + (session.data.lastBackup ? new Date(session.data.lastBackup).toLocaleDateString() : "never") + ". If this app is deleted, a backup is the only way to get your things back.</div>" +
+      "<label>Change the code for this vault</label><div class='inline'><input class='field' id='newCode' autocomplete='off' autocorrect='off' spellcheck='false' placeholder='New code, e.g. 48*2591+306'></div>" +
       "<div class='actions' style='margin-top:10px'><button class='btn' data-a='chcode'>Change code</button></div>" +
-      "<div class='note'>Use digits and + − * / . Type it on the calculator the same way, then press =. Must differ from your other code.</div>" +
+      "<div class='note'>Use at least 10 keys: digits and + − * / . Type it on the calculator the same way, then press =. Must differ from your other code.</div>" +
       "<label style='margin-top:26px'>Panic</label>" +
       "<div class='actions' style='margin-top:0'><button class='btn' data-a='flip'>" + (st.flip ? "✅ Flip face-down to lock: on" : "Flip face-down to lock: off") + "</button></div>" +
       "<div class='note'>The vault also locks the moment you leave the app, and after 2 minutes untouched.</div>" +
       "<label style='margin-top:26px'>Danger zone</label>" +
       "<div class='actions' style='margin-top:0'><button class='btn warn' data-a='wipe'>Erase everything</button></div>" +
-      "<div class='note'>Erases both vaults and all files on this phone and starts setup again. There is no undo and no copy anywhere else.</div>";
+      "<div class='note'>Erases both vaults and all files on this phone and starts setup again. There is no undo. Only a backup file can bring things back.</div>";
     vaultEl.innerHTML = h; vaultEl.scrollTop = 0;
   }
+
+  function renderBackup() {
+    vaultEl.innerHTML = bar("Back up", "settings") +
+      "<div class='note'>Makes one locked file with everything in this vault. Only the passphrase opens it, so write it on paper and keep it somewhere safe. Nobody can recover it.</div>" +
+      "<label>Backup passphrase</label><input class='field' id='bk1' autocomplete='off' autocorrect='off' autocapitalize='off' spellcheck='false'>" +
+      "<div class='actions' style='margin-top:10px'><button class='btn' data-a='bksuggest'>Suggest one</button></div>" +
+      "<label>Type it again, from your paper</label><input class='field' id='bk2' autocomplete='off' autocorrect='off' autocapitalize='off' spellcheck='false'>" +
+      "<div class='actions'><button class='btn pri' data-a='bkmake'>Create backup</button></div><div id='bkmsg' class='note'></div>";
+    vaultEl.scrollTop = 0;
+  }
+  function renderRestore() {
+    vaultEl.innerHTML = bar("Restore", "settings") +
+      "<div class='note'>Adds everything from a backup file to this vault. Things already here are left as they are.</div>" +
+      "<label>Backup passphrase</label><input class='field' id='rs1' autocomplete='off' autocorrect='off' autocapitalize='off' spellcheck='false'>" +
+      "<input type='file' id='rsPick' class='hidden'><div class='actions'><button class='btn pri' data-a='rspick'>Choose backup file</button></div><div id='bkmsg' class='note'></div>";
+    vaultEl.scrollTop = 0;
+    document.getElementById("rsPick").onchange = function (e) {
+      holdUntil = 0;
+      var f = e.target.files && e.target.files[0], ses = session; if (!f || !ses || busy) return;
+      bumpIdle(); busy = true; bkMsg("Checking the passphrase…");
+      restoreBackup(ses, f, document.getElementById("rs1").value, function (i, n) { bkMsg("Restoring file " + i + " of " + n + ". Keep this open."); }).then(function (r) {
+        busy = false; if (session !== ses) return;
+        bkMsg("Done. Added " + r.added + " item" + (r.added === 1 ? "" : "s") + (r.kept ? "; " + r.kept + " already here." : "."));
+      }, function (err) {
+        busy = false; if (session !== ses) return;
+        bkMsg(err.message === "phrase" ? "That passphrase doesn't open this file. Check the spelling, and that it's the right file."
+          : err.message === "damaged" ? "This backup file is incomplete or damaged. Nothing was changed."
+          : "Couldn't restore (phone storage full?). Nothing was changed.");
+        e.target.value = "";
+      });
+    };
+  }
+  function bkMsg(t) { var m = document.getElementById("bkmsg"); if (m) m.textContent = t; }
+  var bkFile = null;
 
   function normCode(s) { return s.replace(/\s/g, "").replace(/[*xX]/g, "×").replace(/\//g, "÷").replace(/-/g, "−"); }
 
@@ -645,10 +847,41 @@
     bumpIdle();
     var a = el.dataset.a, d = session.data;
     if (a === "lock") return lock();
+    if (busy) return;   // a backup, restore or code change is running
+    if (a === "backup") return renderBackup();
+    if (a === "restore") return renderRestore();
+    if (a === "bksuggest") { document.getElementById("bk1").value = suggestPhrase(); return; }
+    if (a === "bkmake") {
+      var p1 = document.getElementById("bk1").value, p2 = document.getElementById("bk2").value, bs = session;
+      if (normPhrase(p1).length < B_MIN) return bkMsg("Use at least " + B_MIN + " letters or numbers. 6 random words works well, or tap Suggest one.");
+      if (normPhrase(p1) !== normPhrase(p2)) return bkMsg("The two passphrases don't match.");
+      busy = true; bkMsg("Starting…");
+      return makeBackup(bs, p1, function (i, n) { bkMsg("Locking file " + i + " of " + n + ". Keep this open."); }).then(function (r) {
+        busy = false; if (session !== bs) return;
+        bkFile = new File([r.blob], "archive-" + new Date().toISOString().slice(0, 10) + ".bin", { type: "application/octet-stream" });
+        vaultEl.innerHTML = bar("Backup ready", "settings") + "<div class='note'>" + sizeStr(r.blob.size) + ", with " + r.files + " file" + (r.files === 1 ? "" : "s") + ". Save it to iCloud Drive or a USB stick, not only on this phone." +
+          (r.skipped ? " <b>" + r.skipped + " file(s) couldn't be read and are not in it.</b>" : "") + "</div><div class='actions'><button class='btn pri' data-a='bksave'>Save backup file</button></div>";
+      }, function () { busy = false; if (session === bs) bkMsg("Couldn't make the backup. Nothing was changed."); });
+    }
+    if (a === "bksave") {
+      if (!bkFile) return;
+      var ss = session, bf = bkFile;
+      var saved = function () { if (session !== ss) return; d.lastBackup = Date.now(); save(); };
+      var dl = function () { var u = URL.createObjectURL(bf); objectURLs.push(u); var l = document.createElement("a"); l.href = u; l.download = bf.name; l.click(); saved(); };
+      holdLock();
+      if (navigator.canShare && navigator.canShare({ files: [bf] })) navigator.share({ files: [bf] }).then(saved, function (er) { if (er.name !== "AbortError") dl(); });
+      else dl();
+      return;
+    }
+    if (a === "rspick") {
+      if (!normPhrase(document.getElementById("rs1").value)) return bkMsg("Type the backup passphrase first.");
+      holdLock(); return document.getElementById("rsPick").click();
+    }
     if (a === "back") {
       var to = el.dataset.to;
       if (to.indexOf("up:") === 0) { to = to.slice(3); curFolder[to] = null; }
-      return to === "home" ? renderHome() : renderSection(to);
+      bkFile = null;
+      return to === "home" ? renderHome() : to === "settings" ? renderSettings() : renderSection(to);
     }
     if (a === "openfolder") { curFolder[el.dataset.s] = el.dataset.id; return renderSection(el.dataset.s); }
     if (a === "newfolder") {
@@ -737,24 +970,22 @@
     }
     if (a === "chcode") {
       var nc = normCode(document.getElementById("newCode").value);
-      if (nc.length < 4) return toast("Use at least 4 keys");
+      if (nc.length < MIN_CODE) return toast("Use at least " + MIN_CODE + " keys");
       if (!/^[0-9.+−×÷]+$/.test(nc)) return toast("Digits and + − * / . only");
       var other = SLOTS.filter(function (x) { return x !== session.slot; })[0];
       // Make sure the new code doesn't also open the other vault.
       return deriveKey(nc, salt).then(function (k) {
         return kvGet(other).then(function (box) {
           return decryptJSON(k, box).then(function () { toast("That's your other vault's code"); }, function () {
-            var oldKey = session.key, files = d.files.slice();
-            el.textContent = "Re-encrypting…";
-            var chain = Promise.resolve();
-            files.forEach(function (f) {
-              chain = chain.then(function () {
-                return fileGet(f.id).then(function (b) { return decryptBytes(oldKey, b); })
-                  .then(function (bytes) { return encryptBytes(k, bytes); })
-                  .then(function (nb) { return fileSet(f.id, nb); });
-              });
+            var cs2 = session; if (!cs2 || busy) return;
+            busy = true;
+            return changeCode(cs2, k, function (i, n) { el.textContent = "Re-encrypting " + i + " of " + n + "…"; }).then(function () {
+              busy = false; if (session !== cs2) return;
+              toast("Code changed"); renderSettings();
+            }, function () {
+              busy = false; if (session !== cs2) return;
+              toast("Couldn't change it. Your old code still works."); renderSettings();
             });
-            return chain.then(function () { session.key = k; return save(); }).then(function () { toast("Code changed"); renderSettings(); });
           });
         });
       });
@@ -791,7 +1022,7 @@
 
   /* ================= Auto-lock and panic ================= */
   var idleTimer = null;
-  function bumpIdle() { clearTimeout(idleTimer); idleTimer = setTimeout(function () { if (session) lock(); }, 120000); }
+  function bumpIdle() { clearTimeout(idleTimer); idleTimer = setTimeout(function () { if (busy) bumpIdle(); else if (session) lock(); }, 120000); }
   vaultEl.addEventListener("input", bumpIdle);
   /* The photo picker and share sheet can briefly hide the page; don't lock for those. */
   var holdUntil = 0;
@@ -811,7 +1042,7 @@
   }
 
   /* ================= Boot ================= */
-  openDB().then(function () { return kvGet("salt"); }).then(function (s) {
+  openDB().then(function () { return stageCleanup(); }).then(function () { return kvGet("salt"); }).then(function (s) {
     if (s) salt = s;
     else { setupStep = 1; setupShow(); }
   }).catch(function () { toast("Storage unavailable"); });
