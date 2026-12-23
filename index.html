@@ -816,6 +816,7 @@
     else { setupStep = 1; setupShow(); }
   }).catch(function () { toast("Storage unavailable"); });
   show("0");
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});   // opens offline
 })();
 </script>
 </body>
