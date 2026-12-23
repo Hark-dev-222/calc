@@ -431,6 +431,7 @@
       e.preventDefault();
       if (!setupStep && !tip.classList.contains("hidden")) tip.classList.add("hidden");
       press(el.dataset.k);
+      if (setupStep) keyCount();
     };
     el.addEventListener("pointerdown", fire);
     el.addEventListener("click", function (e) { e.preventDefault(); });
@@ -462,12 +463,18 @@
   var tip = document.getElementById("setupTip");
   function setupShow() {
     tip.classList.remove("hidden");
-    if (setupStep === 1) tip.innerHTML = "<b>Setup, step 1 of 3.</b> Choose your <b>secret code</b>. Type it on the keypad, then press <b>=</b>. Use at least 10 keys, counting + − × ÷. It can look like math, like 48×2591+306.";
+    if (setupStep === 1) tip.innerHTML = "<b>Setup, step 1 of 3.</b> Choose your <b>secret code</b>. Type it on the keypad, then press <b>=</b>. Use at least 10 keys. The screen shows only 9 digits per number, so mix in + − × ÷, like 48×2591+306.";
     else if (setupStep === 2) tip.innerHTML = "<b>Step 2 of 3.</b> Type the same secret code again, then <b>=</b>.";
     else if (setupStep === 3) tip.innerHTML = "<b>Step 3 of 3.</b> Choose a different <b>decoy code</b> for under pressure. It opens a harmless fake vault. Type it, then <b>=</b>.";
     else if (setupStep === 4) tip.innerHTML = "<b>Done.</b> From now on this looks like a plain calculator. Type your secret code and press = to open your vault. Write your codes down somewhere safe: nobody can recover them. Have a backup? Open your vault, then Settings, Restore.<br><button class='btn pri small' id='tipOk'>Got it</button>";
+    if (setupStep < 4) tip.innerHTML += "<br><b id='keyCount'></b>";
+    keyCount();
     var ok = document.getElementById("tipOk");
     if (ok) ok.onclick = function () { tip.classList.add("hidden"); press("AC"); press("AC"); };
+  }
+  function keyCount() {
+    var el = document.getElementById("keyCount");
+    if (el) el.textContent = "Keys pressed: " + seq.length + (setupStep === 2 ? "" : " of " + MIN_CODE + (seq.length >= MIN_CODE ? " ✓ now press =" : ""));
   }
   function setupRecord(code) {
     if (code.length < MIN_CODE) { toast("Use at least " + MIN_CODE + " keys"); return; }
